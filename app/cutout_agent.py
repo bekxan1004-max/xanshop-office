@@ -77,8 +77,11 @@ def _mask_for(img: Image.Image, model: str) -> np.ndarray | None:
 
 def _cloth_masks_all(img: Image.Image) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
     """u2net_cloth_seg dan 3 ta kanalni qaytaradi: (0=ust, 1=shim/past, 2=to'liq/uzun palto)."""
-    cloth_model_path = Path.home() / ".rembg" / "models" / "u2net_cloth_seg" / "u2net_cloth_seg.onnx"
-    if not cloth_model_path.is_file() or "u2net_cloth_seg" in _DISABLED_MODELS:
+    cand_paths = (
+        Path.home() / ".u2net" / "u2net_cloth_seg.onnx",
+        Path.home() / ".rembg" / "models" / "u2net_cloth_seg" / "u2net_cloth_seg.onnx",
+    )
+    if not any(p.is_file() for p in cand_paths) or "u2net_cloth_seg" in _DISABLED_MODELS:
         return None
     try:
         from rembg import remove
@@ -177,8 +180,11 @@ def _clean_mask(mask: np.ndarray, keep_pairs: bool) -> np.ndarray:
     if not sizes:
         return mask
     biggest = max(sizes)
-    ratio = 0.18 if keep_pairs else 0.30
-    keep = [i + 1 for i, s in enumerate(sizes) if s >= biggest * ratio]
+    if keep_pairs:
+        keep = [i + 1 for i, s in enumerate(sizes) if s >= biggest * 0.18]
+    else:
+        # Ust kiyim va shim doim BITTA yaxlit buyum bo'ladi — yonma-yon 2 ta shimdan faqat eng kattasini qoldiramiz!
+        keep = [int(np.argmax(sizes)) + 1]
     keep_mask = np.isin(lab, keep)
     # Ichki teshiklarni (maskaning ichidagi yopiq bo'shliqlarni) to'ldirish — mato ichida tirqish qolmasin
     try:
@@ -310,11 +316,11 @@ def extract_main_item(
         else:
             head_above = _detect_human_head_above_garment(general, cloth)
             if category == "bottom":
-                # Shim kiygan modelda (hatto boshi kadrga sig'magan bo'lsa ham!) pastda krossovka/oyoq va tepada futbolka bo'ladi:
-                # u2net_cloth_seg 1-kanali FAQAT shimni ajratib, krossovka va tepa kiyimni 100% olib tashlaydi!
+                # FAQAT haqiqatan tepada ust kiyim (other_cov > 0.035) yoki bosh bo'lganda odam kiygan rasm deb olamiz!
+                # Aks holda toza flat-lay shimning qora/kulrang poychasini u2net_cloth_seg yarmini yeb yuboradi!
                 is_human_photo = (
-                    (head_above and other_cov > 0.04 and cov_c >= 0.06)
-                    or (cov_c >= 0.12 and ratio_cg >= 0.45 and cov_c < cov_g * 0.94)
+                    other_cov > 0.035
+                    and (head_above or (cov_c >= 0.12 and ratio_cg >= 0.42 and cov_c < cov_g * 0.90))
                 )
             else:
                 # Ust kiyim kiygan modelda tepada tor bosh + kiyim maskasi butun (ratio_cg >= 0.35)
@@ -352,14 +358,17 @@ def extract_main_item(
                 from scipy import ndimage as _ndi
 
                 fg_bin = mask > 0.35
-                # Ichki 14px yadroga (yoqa birkasi, tugma, logotipga) tegmasdan faqat tashqi 14px qirradagi oq/kulrang fon soyasini qirqamiz
-                inner_core = _ndi.binary_erosion(fg_bin, iterations=14)
+                # Ichki yadroga (kulrang sviter yorug' qismi, tugma, logotipga) TEGMASDAN faqat tashqi 12px qirradagi fon soyasini qirqamiz!
+                inner_core = _ndi.binary_erosion(fg_bin, iterations=12)
                 outer_ring = fg_bin & (~inner_core)
-                halo_thr = max(med_lum + 34.0, 118.0 if med_lum < 65.0 else 168.0)
-                is_ring_halo = outer_ring & (lum > halo_thr) & (chroma < 34.0)
-                # Qo'ltiq va oyoq orasidagi yorqin oq devor qoldiqlari
-                wall_thr = max(med_lum + 52.0, 150.0 if med_lum < 65.0 else 192.0)
-                is_bright_wall = (lum > wall_thr) & (chroma < 30.0) & (dist_bg < 95.0)
+                halo_thr = max(med_lum + 42.0, 122.0 if med_lum < 65.0 else 182.0)
+                is_ring_halo = outer_ring & (lum > halo_thr) & (chroma < 28.0)
+                # Qo'ltiq orasidagi oq devor qoldiqlari — FAQAT juda qora kiyimlarda (med_lum < 80) va sof oq fonda (lum > 232)!
+                is_bright_wall = (
+                    (lum > 232.0) & (chroma < 14.0) & (dist_bg < 40.0) & (~_ndi.binary_erosion(fg_bin, iterations=26))
+                    if med_lum < 80.0
+                    else np.zeros_like(fg_bin)
+                )
                 if category == "shoes":
                     y_frac = np.linspace(0.0, 1.0, rgb.shape[0])[:, None]
                     is_floor = (y_frac > 0.58) & (lum > max(med_lum + 38.0, 145.0)) & (chroma < 45.0)

@@ -55,6 +55,11 @@ KEYLESS_MODEL_MAP: dict[str, tuple[str, str, str]] = {
     ),
 }
 
+VISION_CAPABLE_KEYLESS = {
+    "kilo-gateway/kilo-auto/free",
+    "ovhcloud/Mistral-Small-3.2-24B-Instruct-2506",
+}
+
 GEMINI_ACTIVE_POOL = [
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
@@ -181,9 +186,17 @@ def build_omniroute_app(settings: Any) -> web.Application:
             return None
 
         async def _try_keyless(label: str, t_sec: float = 9.0) -> str | None:
-            if media_b64 or label not in KEYLESS_MODEL_MAP:
+            if label not in KEYLESS_MODEL_MAP:
+                return None
+            if media_b64 and (label not in VISION_CAPABLE_KEYLESS or not mime_type.startswith("image/")):
                 return None
             target_url, bearer_key, model_id = KEYLESS_MODEL_MAP[label]
+            user_payload: Any = usr_txt
+            if media_b64 and mime_type.startswith("image/"):
+                user_payload = [
+                    {"type": "text", "text": usr_txt},
+                    {"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{media_b64}"}},
+                ]
             try:
                 headers = {"Content-Type": "application/json"}
                 if bearer_key:
@@ -195,10 +208,10 @@ def build_omniroute_app(settings: Any) -> web.Application:
                         json={
                             "model": model_id,
                             "messages": [
-                                {"role": "system", "content": sys_txt or "Sen XAN SHOP AI mutaxassisan."},
-                                {"role": "user", "content": usr_txt},
+                                {"role": "system", "content": sys_txt or "Sen XAN SHOP V3.5 AI mutaxassisan."},
+                                {"role": "user", "content": user_payload},
                             ],
-                            "temperature": 0.4,
+                            "temperature": 0.35,
                             "max_tokens": 1200,
                         },
                     )
@@ -274,17 +287,24 @@ def build_omniroute_app(settings: Any) -> web.Application:
                 if out_txt:
                     return _ok_resp(orm, out_txt)
 
-        # 3. OmniRoute Keyless Free AI Pool (parallel race across ALL distinct free providers — 2-5s failover!)
-        if not media_b64:
+        # 3. OmniRoute Keyless Free AI Pool (Text + Multimodal Vision failover!)
+        if not media_b64 or mime_type.startswith("image/"):
             now = time.monotonic()
-            keyless_order = [
-                "kilo-gateway/baidu/ernie-5.5-flash-preview:free",
-                "ovhcloud/Mistral-Small-3.2-24B-Instruct-2506",
-                "kilo-gateway/kilo-auto/free",
-                "llm7/default",
-                "llm7/fast",
-                "llm7/gpt-oss:20b",
-            ]
+            keyless_order = (
+                [
+                    "kilo-gateway/kilo-auto/free",
+                    "ovhcloud/Mistral-Small-3.2-24B-Instruct-2506",
+                ]
+                if media_b64
+                else [
+                    "kilo-gateway/kilo-auto/free",
+                    "ovhcloud/Mistral-Small-3.2-24B-Instruct-2506",
+                    "kilo-gateway/baidu/ernie-5.5-flash-preview:free",
+                    "llm7/default",
+                    "llm7/fast",
+                    "llm7/gpt-oss:20b",
+                ]
+            )
             healthy_k = [
                 k for k in keyless_order
                 if _COOLDOWN_UNTIL.get(k, 0.0) <= now and not (is_explicit and k == requested)
@@ -293,11 +313,11 @@ def build_omniroute_app(settings: Any) -> web.Application:
                 if k not in healthy_k and not (is_explicit and k == requested):
                     healthy_k.append(k)
 
-            # Race up to 5 candidates concurrently so even under burst load one answers in ~2-6s!
             batch = healthy_k[:5]
+            race_timeout = 18.0 if media_b64 else 11.0
             if batch:
                 async def _run_labeled(lbl: str) -> tuple[str, str | None]:
-                    return lbl, await _try_keyless(lbl, t_sec=11.0)
+                    return lbl, await _try_keyless(lbl, t_sec=race_timeout)
 
                 tasks = [asyncio.create_task(_run_labeled(lbl)) for lbl in batch]
                 try:

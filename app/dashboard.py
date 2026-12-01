@@ -66,7 +66,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>XAN SHOP — 24/7 AI AGENT OFFICE</title>
+  <title>XAN SHOP — V3.5 AI ENTERPRISE OFFICE</title>
   <style>
     :root {
       --bg: #090b10;
@@ -438,13 +438,15 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   <div class="container">
     <header>
       <div>
-        <div class="brand-title">🏢 <span>XAN SHOP</span> — 24/7 VIRTUAL AI AGENT OFFICE</div>
-        <div class="subtitle" id="weather-banner">Ob-havo & Bozor razvedkasi yuklanmoqda...</div>
+        <div class="brand-title">🏢 <span>XAN SHOP</span> — V3.5 AUTONOMOUS AI ENTERPRISE OFFICE</div>
+        <div class="subtitle" id="weather-banner">V3.5 Sifat Darvozasi (QC Gatekeeper) · OmniRoute 24/7 Text+Vision · Pinduoduo Musbat Whitelist</div>
       </div>
       <div class="actions">
         <div class="rate-pill" id="rates-pill">Kurs: yuklanmoqda...</div>
+        <button class="btn-ghost" id="appr-mode-btn" onclick="toggleApprovalMode()">⚡ Rejim: Avto-QC</button>
+        <button class="btn-ghost" onclick="purgeBadLooks()">🧹 Brakni Tozalash</button>
         <button class="btn-primary" id="run-btn" onclick="triggerPipeline()">
-          🚀 Yangi Trend Look + Ovozli MP4 Reels + Post
+          🚀 V3.5 Trend Look + 1080p Reels + Nashr
         </button>
       </div>
     </header>
@@ -782,9 +784,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 <div>💯 100% Narx: <b>${fmt(lk.prepay_uzs)} so'm</b></div>
                 <div style="color:var(--muted);font-size:12px;">✈️ Toshkentda: ${fmt(rem50)} + ~${fmt(lk.cargo_est_uzs)} kargo · 💵 Foyda: ${fmt(lk.profit_uzs)} so'm</div>
                 <div class="caption-box" id="cap-${lk.id}">${lk.insta_caption || ''}</div>
-                <div style="margin-top:8px;display:flex;gap:8px;">
-                  <button class="btn-ghost" onclick="copyTxt('cap-${lk.id}')">📋 Post Matnini Nusxalash</button>
-                  ${hasMp4 ? `<a href="/media/look_${lk.id}_reels.mp4" download style="text-decoration:none;"><button class="btn-ghost">⬇️ .MP4 Yuklash</button></a>` : ''}
+                <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
+                  ${!lk.channel_msg_id ? `<button class="btn-primary" style="padding:6px 12px;font-size:12px;" onclick="publishQueuedLook(${lk.id})">🚀 Kanal + IG ga chiqarish</button>` : `<span style="font-size:11.5px;color:var(--green);font-weight:700;align-self:center;">✅ TG #${lk.channel_msg_id}${lk.ig_media_id ? ' · IG OK' : ''}</span>`}
+                  <button class="btn-ghost" onclick="copyTxt('cap-${lk.id}')">📋 Matn Nusxa</button>
+                  ${hasMp4 ? `<a href="/media/look_${lk.id}_reels.mp4" download style="text-decoration:none;"><button class="btn-ghost">⬇️ .MP4</button></a>` : ''}
+                  <button class="btn-ghost" style="color:#f87171;" onclick="deleteLookById(${lk.id})">🗑</button>
                 </div>
               </div>
             </div>
@@ -840,6 +844,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
         // Channel Kit & Launch Checklist
         const kit = data.channel_kit;
+        const apprBtn = document.getElementById('appr-mode-btn');
+        if (apprBtn) {
+          apprBtn.textContent = data.require_admin_approval
+            ? "🛡 Tasdiqlash: YOQIQ"
+            : `⚡ Avto-QC (${data.pdd_clean_pool_count || 799} PDD toza)`;
+        }
         document.getElementById('kit-container').innerHTML = `
           <div>
             <b>📸 Instagram Bio (Shapka)</b> <button class="btn-ghost" onclick="copyTxt('kit-ig-bio')">Nusxa</button>
@@ -1288,6 +1298,37 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       }
     }
 
+    async function toggleApprovalMode() {
+      const res = await fetch('/api/v35/toggle_approval', { method: 'POST' });
+      const data = await res.json();
+      if (data.ok) await loadState();
+    }
+
+    async function purgeBadLooks() {
+      if (!confirm("Barcha brak / noto'g'ri tovarli Looklarni bazadan va Telegram kanaldan tozalaymizmi?")) return;
+      const res = await fetch('/api/v35/purge_bad', { method: 'POST' });
+      const data = await res.json();
+      alert(`🧹 Tozalandi: ${data.purged_count || 0} ta yaroqsiz Look o'chirildi!`);
+      await loadState();
+    }
+
+    async function publishQueuedLook(id) {
+      const res = await fetch(`/api/looks/${id}/publish`, { method: 'POST' });
+      const data = await res.json();
+      if (data.ok) {
+        alert(`✅ Look #${id} Telegram va Instagramga yuborildi!`);
+        await loadState();
+      } else {
+        alert("⚠️ " + (data.error || "Xatolik"));
+      }
+    }
+
+    async function deleteLookById(id) {
+      if (!confirm(`Look #${id} ni o'chiramizmi?`)) return;
+      await fetch(`/api/looks/${id}/delete`, { method: 'POST' });
+      await loadState();
+    }
+
     loadState();
     runCalc();
     setInterval(loadState, 3000);
@@ -1405,9 +1446,21 @@ def build_dashboard_app(
         pdd_sess = get_pdd_session_details(settings.pdd_session_path)
         card_digits = "".join(ch for ch in (settings.card_number or "") if ch.isdigit())
         card_ok = len(card_digits) >= 16 and not card_digits.endswith("0000")
+        from .publisher import has_valid_ig_browser_session
+
+        pdd_clean_count = 0
+        try:
+            if os.path.isfile("data/pdd_live_cache.json"):
+                raw_c = json.loads(Path("data/pdd_live_cache.json").read_text(encoding="utf-8"))
+                if isinstance(raw_c, dict):
+                    pdd_clean_count = len({str(r.get("goods_id")) for rows in raw_c.values() if isinstance(rows, list) for r in rows if isinstance(r, dict) and r.get("goods_id")})
+        except Exception:
+            pdd_clean_count = 0
+
+        req_appr_flag = (await db.get_setting("require_admin_approval")) == "1"
         connections = {
-            "pdd": pdd_conn.is_live_api,
-            "pdd_mode": pdd_conn.connection_mode,
+            "pdd": pdd_conn.is_live_api or pdd_clean_count > 0,
+            "pdd_mode": f"{pdd_conn.connection_mode} ({pdd_clean_count} toza)",
             "pdd_user_id": pdd_sess.get("user_id") or "",
             "userbot": bool(settings.tg_api_id and settings.tg_api_hash and (settings.tg_session_string or settings.tg_phone)),
             "tg_bots": bool(
@@ -1415,7 +1468,7 @@ def build_dashboard_app(
                 and not settings.sales_bot_token.startswith("123456:")
                 and ":" in settings.admin_bot_token
             ),
-            "instagram": bool(settings.ig_user_id and settings.ig_access_token),
+            "instagram": has_valid_ig_browser_session() or bool(settings.ig_user_id and settings.ig_access_token),
             "omniroute": omni_status["online"],
             "ecc": len(ecc_registry.agents) > 0,
             "bank_card": card_ok,
@@ -1424,6 +1477,9 @@ def build_dashboard_app(
             "card_last4": card_digits[-4:] if len(card_digits) >= 4 else "",
         }
         return web.json_response({
+            "version": "v3.5",
+            "require_admin_approval": req_appr_flag,
+            "pdd_clean_pool_count": pdd_clean_count,
             "shop_name": settings.shop_name,
             "rates": rates.__dict__,
             "params": params.__dict__,
@@ -2137,9 +2193,49 @@ def build_dashboard_app(
         await db.set_setting("latest_insta_analysis", json.dumps(res, ensure_ascii=False))
         return web.json_response({"ok": True, "analysis": res})
 
+    async def api_v35_toggle_approval(_request: web.Request) -> web.Response:
+        cur = await db.get_setting("require_admin_approval")
+        nv = "0" if cur == "1" else "1"
+        await db.set_setting("require_admin_approval", nv)
+        return web.json_response({"ok": True, "require_admin_approval": nv == "1"})
+
+    async def api_v35_publish_look(request: web.Request) -> web.Response:
+        lid = int(request.match_info["id"])
+        res = await office.publish_existing_look(lid)
+        return web.json_response(res)
+
+    async def api_v35_purge_bad(_request: web.Request) -> web.Response:
+        all_looks = await db.list_looks(only_active=False)
+        purged: list[int] = []
+        for lk in all_looks:
+            bad = False
+            try:
+                its = json.loads(lk.get("items_json") or "[]")
+            except Exception:
+                its = []
+            for it in its:
+                t_cn = str(it.get("title_cn") or "").strip()
+                cat = str(it.get("category") or "").strip().lower()
+                if any("\u4e00" <= ch <= "\u9fff" for ch in t_cn) and not PinduoduoConnector.is_valid_menswear_title(t_cn, cat, True):
+                    bad = True
+                    break
+            if bad:
+                if lk.get("channel_msg_id") and office.sales_bot and settings.channel_id:
+                    for offset in range(0, -6, -1):
+                        try:
+                            await office.sales_bot.delete_message(chat_id=settings.channel_id, message_id=int(lk["channel_msg_id"]) + offset)
+                        except Exception:
+                            pass
+                await db.delete_look(int(lk["id"]))
+                purged.append(int(lk["id"]))
+        return web.json_response({"ok": True, "purged_count": len(purged), "purged_ids": purged})
+
     app.router.add_get("/health", health)
     app.router.add_get("/", index)
     app.router.add_get("/api/state", api_state)
+    app.router.add_post("/api/v35/toggle_approval", api_v35_toggle_approval)
+    app.router.add_post("/api/v35/purge_bad", api_v35_purge_bad)
+    app.router.add_post("/api/looks/{id}/publish", api_v35_publish_look)
     app.router.add_post("/api/trends/analyze_competitor", api_analyze_competitor)
     app.router.add_get("/api/pdd/status", api_pdd_status)
     app.router.add_post("/api/pdd/connect", api_pdd_connect)

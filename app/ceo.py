@@ -386,3 +386,121 @@ async def apply_ceo_pricing_preset(db: Database, settings: Settings, mode: str =
             "cargo_client_uzs_per_kg": new_params.cargo_client_uzs_per_kg,
         },
     }
+
+
+def audit_studio_item_integrity(rgba_img: Any, item: dict[str, Any]) -> tuple[bool, str]:
+    """V3.5 Sifat Darvozasi (1-bosqich): Har bir tovar sarlavhasi va kesilgan studiya rasmini tekshiradi."""
+    import numpy as np
+    from .pinduoduo import PinduoduoConnector
+
+    title_cn = str(item.get("title_cn") or "").strip()
+    cat = str(item.get("category") or "top").lower()
+    has_cjk = any("\u4e00" <= ch <= "\u9fff" for ch in title_cn)
+    if has_cjk and not PinduoduoConnector.is_valid_menswear_title(title_cn, cat, True):
+        return False, f"invalid_menswear_title:{cat}:{title_cn[:24]}"
+
+    if rgba_img is None or not hasattr(rgba_img, "convert"):
+        return False, "missing_image"
+
+    im = rgba_img.convert("RGBA")
+    w, h = im.size
+    if w < 140 or h < 140:
+        return False, f"too_small:{w}x{h}"
+
+    arr = np.asarray(im, dtype=np.float32)
+    alpha = arr[:, :, 3]
+    fg = alpha > 28
+    fg_ratio = float(np.mean(fg))
+    if fg_ratio < 0.05:
+        return False, f"empty_cutout:{fg_ratio:.3f}"
+
+    if np.any(fg):
+        rgb_fg = arr[:, :, :3][fg]
+        r_c, g_c, b_c = rgb_fg[:, 0], rgb_fg[:, 1], rgb_fg[:, 2]
+        flame_ratio = float(np.mean((r_c > 198) & (g_c < 215) & (b_c < 72) & ((r_c - b_c) > 118)))
+        neon_green_ratio = float(np.mean((g_c > 182) & (r_c < 150) & (b_c < 92) & ((g_c - b_c) > 95)))
+        if flame_ratio > 0.032 and "zarg'aldoq" not in str(item.get("name", "")).lower():
+            return False, f"promo_flame_sticker:{flame_ratio:.3f}"
+        if neon_green_ratio > 0.030:
+            return False, f"promo_green_banner:{neon_green_ratio:.3f}"
+
+    # Agar rasm 96%+ to'rtburchak kesilmagan bo'lsa va burchaklari turli-tuman shovqinli bo'lsa — rad etamiz
+    if fg_ratio > 0.96:
+        corners = np.concatenate(
+            [arr[:10, :10, :3].reshape(-1, 3), arr[-10:, -10:, :3].reshape(-1, 3)],
+            axis=0,
+        )
+        if float(np.mean(np.std(corners, axis=0))) > 32.0:
+            return False, "uncut_cluttered_backdrop"
+
+    return True, "ok"
+
+
+async def run_v35_look_quality_gate_async(
+    collage_pil: Any,
+    items: list[dict[str, Any]],
+    studio_imgs: list[Any],
+    settings: Settings,
+) -> dict[str, Any]:
+    """V3.5 Boshqaruvchi AI + ECC gan-evaluator Sifat Nazorati:
+    Har bir slotni va yakuniy kollajni Vision AI orqali tekshirib, Sifat Pasporti (0..100) beradi."""
+    import io
+    import os
+    from .ai import SalesAI
+
+    bad_indices: list[int] = []
+    reasons: list[str] = []
+    for idx, it in enumerate(items):
+        im_slot = studio_imgs[idx] if idx < len(studio_imgs) else None
+        ok_slot, rsn = audit_studio_item_integrity(im_slot, it)
+        if not ok_slot:
+            bad_indices.append(idx)
+            reasons.append(f"slot_{idx + 1}:{rsn}")
+
+    qc_score = max(40, 98 - len(bad_indices) * 25)
+    provider = "V3.5 Deterministic CV Gate"
+    verdict = "100% Toza Erkaklar Kapsulasi (Sifat Pasporti tasdiqlandi)"
+
+    if not bad_indices and collage_pil is not None and not os.getenv("PYTEST_CURRENT_TEST"):
+        try:
+            ai = SalesAI(settings)
+            thumb = collage_pil.convert("RGB").copy()
+            thumb.thumbnail((560, 700))
+            buf = io.BytesIO()
+            thumb.save(buf, format="JPEG", quality=78)
+            vis = await ai.ask_json(
+                "You are the Senior Quality Control Director for a luxury men's clothing store. "
+                "Inspect this menswear capsule collage image carefully. Check ALL rules:\n"
+                "1) Every slot MUST be genuine men's clothing/footwear/accessory (NO wet wipes, NO women's earrings/heels, NO furniture/selfie sticks).\n"
+                "2) NO human head, face mask, hands, or trouser legs attached to shoes.\n"
+                "3) NO duplicate pairs of pants side-by-side in one slot, and NO swiss-cheese holes/tears eaten into the garment fabric.\n"
+                "Return strict JSON: {\"all_valid_menswear\": bool, \"score\": int, \"bad_slot_numbers_1based\": [int], \"short_verdict_uz\": str}",
+                media_bytes=buf.getvalue(),
+                mime_type="image/jpeg",
+                timeout_sec=13.0,
+            )
+            if isinstance(vis, dict) and vis:
+                provider = ai.last_provider_used or "OmniRoute Vision QC"
+                v_score = int(vis.get("score") or 95)
+                qc_score = max(50, min(100, v_score))
+                if vis.get("all_valid_menswear") is False:
+                    for b1 in (vis.get("bad_slot_numbers_1based") or []):
+                        try:
+                            bi = int(b1) - 1
+                            if 0 <= bi < len(items) and bi not in bad_indices:
+                                bad_indices.append(bi)
+                        except Exception:
+                            pass
+                if vis.get("short_verdict_uz"):
+                    verdict = str(vis["short_verdict_uz"])[:160]
+        except Exception as exc:
+            log.debug("Vision QC skip: %s", exc)
+
+    return {
+        "passed": len(bad_indices) == 0 and qc_score >= 75,
+        "qc_score": qc_score,
+        "bad_indices": bad_indices,
+        "reasons": reasons,
+        "verdict": verdict,
+        "provider": provider,
+    }

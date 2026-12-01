@@ -783,11 +783,11 @@ async def fetch_live_uzbek_competitor_channels(
                     if resp.status_code != 200:
                         continue
                     blocks = re.findall(
-                        r'tgme_widget_message_text[^>]*>(.*?)</div>.*?tgme_widget_message_views">([^<]+)<',
+                        r'data-post="([^"]+)"[^>]*>.*?tgme_widget_message_text[^>]*>(.*?)</div>.*?tgme_widget_message_views">([^<]+)<',
                         resp.text,
                         re.S,
                     )
-                    for raw_txt, raw_views in blocks[-10:]:
+                    for post_ref, raw_txt, raw_views in blocks[-10:]:
                         clean = " ".join(re.sub(r"<[^>]+>", " ", raw_txt).split())
                         v_n = _parse_views(raw_views)
                         p_val = 0
@@ -799,9 +799,11 @@ async def fetch_live_uzbek_competitor_channels(
                                 prices_uzs.append(digits)
                         posts.append({
                             "channel": f"@{ch}",
+                            "post_ref": post_ref,
+                            "post_url": f"https://t.me/{post_ref}" if post_ref else f"https://t.me/{ch}",
                             "views": v_n,
                             "price_uzs": p_val,
-                            "snippet": clean[:180],
+                            "snippet": clean[:200],
                         })
                 except Exception:
                     continue
@@ -1126,6 +1128,37 @@ async def run_live_instagram_analyst_async(
     )
     rules = evaluate_seasonal_styling_rules(weather)
     live_tg_comp = await fetch_live_uzbek_competitor_channels()
+    if db is not None and live_tg_comp.get("posts"):
+        for tg_p in (live_tg_comp.get("posts") or [])[:6]:
+            pref = str(tg_p.get("post_ref") or "").replace("/", "_") or f"uz_{abs(hash(tg_p.get('snippet', ''))) % 99999}"
+            ch_h = str(tg_p.get("channel") or "@stylesh_shop").lstrip("@")
+            cls_tg = _classify_video_pattern(str(tg_p.get("snippet") or ""), ch_h, is_cold=rules.get("is_cold_season", True))
+            sell_p = int(tg_p.get("price_uzs") or 750_000)
+            views_tg = int(tg_p.get("views") or 2500)
+            try:
+                await db.add_competitor_video({
+                    "video_key": f"uz_tg_{pref}",
+                    "account_handle": ch_h,
+                    "video_url": str(tg_p.get("post_url") or f"https://t.me/{ch_h}"),
+                    "posted_at_info": "Jonli UZ Ko'zgu Kanal",
+                    "garment_type": cls_tg["garment_type"],
+                    "video_meaning": str(tg_p.get("snippet") or "")[:150] or cls_tg["video_meaning"],
+                    "editing_style": cls_tg["editing_style"],
+                    "video_quality": "1080p Real UZ Flat-Lay & Reels",
+                    "music_genre": cls_tg["music_genre"],
+                    "audio_vibe": cls_tg["audio_vibe"],
+                    "views_est": views_tg,
+                    "likes_count": max(30, int(views_tg * 0.04)),
+                    "comments_count": max(5, int(views_tg * 0.006)),
+                    "competitor_sell_price_uzs": sell_p,
+                    "estimated_pdd_cost_uzs": int(sell_p * 0.52),
+                    "estimated_profit_uzs": int(sell_p * 0.34),
+                    "xan_target_price_uzs": max(450_000, int(round((sell_p * 0.80) / 50_000) * 50_000)),
+                    "insight_summary": f"@{ch_h} jonli post ({views_tg:,} ko'rish): {sell_p:,} so'm | {str(tg_p.get('snippet') or '')[:80]}",
+                    "raw_json": tg_p,
+                })
+            except Exception:
+                pass
     web_intel = await discover_fashion_accounts_from_web(db, cycle_idx=cycle_idx, allow_network=allow_net)
     analyzed_videos = await analyze_competitor_videos_batch(db, settings, comp_discovery, web_intel, rules)
 

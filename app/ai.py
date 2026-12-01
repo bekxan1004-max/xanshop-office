@@ -478,13 +478,20 @@ class SalesAI:
         if gem_out:
             return gem_out, gem_id
 
-        # Tier-4: OmniRoute Keyless Free Providers Pool (parallel race across LLM7, Kilo Gateway, OVHcloud)
-        if not os.getenv("PYTEST_CURRENT_TEST") and not media_bytes:
+        # Tier-4: OmniRoute Keyless Free Providers Pool (Text + Multimodal Vision race across Kilo VL, OVHcloud, LLM7)
+        if not os.getenv("PYTEST_CURRENT_TEST") and (not media_bytes or mime_type.startswith("image/")):
+            vision_capable = {"kilo-gateway/kilo-auto/free", "ovhcloud/Mistral-Small-3.2-24B-Instruct-2506"}
+            pool = [
+                ep for ep in FREE_OMNIROUTE_KEYLESS_ENDPOINTS
+                if (not media_bytes or ep[0] in vision_capable)
+            ]
+
             async def _race_one(lbl: str, b_u: str, k_u: str, m_u: str) -> tuple[str, str | None]:
-                r = await self._call_openai_compat(b_u, k_u, m_u, system, text, None, "", timeout_sec=min(11.0, timeout_sec))
+                t_lim = min(18.0, max(12.0, timeout_sec)) if media_bytes else min(11.0, timeout_sec)
+                r = await self._call_openai_compat(b_u, k_u, m_u, system, text, media_bytes, mime_type, timeout_sec=t_lim)
                 return lbl, r
 
-            tasks = [asyncio.create_task(_race_one(l, b, k, m)) for l, b, k, m in FREE_OMNIROUTE_KEYLESS_ENDPOINTS[:5]]
+            tasks = [asyncio.create_task(_race_one(l, b, k, m)) for l, b, k, m in pool[:5]]
             try:
                 for fut in asyncio.as_completed(tasks):
                     lbl, free_resp = await fut
@@ -499,6 +506,29 @@ class SalesAI:
                     if not t.done():
                         t.cancel()
         return None, None
+
+    async def ask(
+        self,
+        prompt: str,
+        *,
+        system: str = "",
+        media_bytes: bytes | None = None,
+        mime_type: str = "",
+        timeout_sec: float = 15.0,
+        model_override: str | None = None,
+    ) -> str | None:
+        """Har qanday agent uchun matnli (yoki rasm bilan) tezkor javob qaytaradi."""
+        sys_prompt = system or "Sen XAN SHOP V3.5 tizimidagi professional AI mutaxassissan."
+        raw, _ = await self._call_providers(
+            sys_prompt,
+            prompt,
+            previous_id=None,
+            media_bytes=media_bytes,
+            mime_type=mime_type,
+            timeout_sec=timeout_sec,
+            model_override=model_override,
+        )
+        return (raw or "").replace(ADMIN_TAG, "").strip() or None
 
     async def ask_json(
         self,

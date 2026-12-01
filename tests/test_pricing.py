@@ -203,7 +203,7 @@ def test_v3_self_learning_and_video_directive():
             assert any("Test V3 lesson" in x for x in learnings)
             agents = await db.list_agents()
             ve = next(a for a in agents if a["agent_id"] == "video_employee")
-            assert ve["version"] == "v3.0"
+            assert ve["version"].startswith("v3.")
             assert ve["xp"] >= 1120
             assert ve["level"] >= 11
         finally:

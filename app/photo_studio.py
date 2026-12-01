@@ -342,8 +342,8 @@ def _build_kontext_edit_instruction(
     elif cat == "shoes":
         instr = (
             "Remove the human ankles, calves, trousers, socks, wristwatch, hands, wooden table or floor surface, corner round logos, and all Chinese promotional text or calligraphy. "
-            "Position ONLY ONE exact pair of footwear / boots standing upright on a clean flat horizontal studio surface at a clean 3/4 front-side angle (NEVER tilted diagonally on human legs), "
-            "(keeping 100% of the exact original colors, panels, sole, laces, and stitching) isolated alone on a solid pure white #FFFFFF studio background."
+            "Position ONLY ONE exact pair of MENS flat low-sole footwear / boots standing upright on a clean flat horizontal studio surface at a clean 3/4 front-side angle (strictly NO women's high heels, NO tall block heels, NEVER tilted diagonally on human legs), "
+            "(keeping 100% of the exact original menswear colors, flat sole, and stitching) isolated alone on a solid pure white #FFFFFF studio background."
         )
     elif cat == "accessory":
         instr = (
@@ -402,14 +402,18 @@ def _isolate_from_clean_white_studio_bg(studio_pil: Image.Image, category: str =
     med_fg_lum = float(np.median(lum[rough_fg])) if np.any(rough_fg) else 130.0
     med_fg_chroma = float(np.median(chroma[rough_fg])) if np.any(rough_fg) else 20.0
     if is_white_backdrop:
-        shadow_lum_thr = max(med_fg_lum + 46.0, 96.0) if med_fg_lum < 90.0 else (max(med_fg_lum + 52.0, 132.0) if med_fg_lum < 140.0 else 214.0)
-        shadow_chr_thr = 58.0 if (med_fg_lum < 90.0 and med_fg_chroma < 25.0) else 28.0
-        is_bg_cand = (dist < 38.0) | ((lum > shadow_lum_thr) & (chroma < shadow_chr_thr))
-        y_frac = np.linspace(0.0, 1.0, h)[:, None]
-        if cat_low == "shoes":
-            is_bg_cand = is_bg_cand | ((y_frac > 0.58) & (lum > 148.0) & (chroma < 44.0) & (dist < 120.0))
+        if med_fg_lum >= 140.0:
+            # Oq / krem / och-bej kiyimlar markazini yeb yubormaslik uchun faqat haqiqiy #FFFFFF fonni olamiz!
+            is_bg_cand = (dist < 17.0) | ((lum > 246.0) & (chroma < 10.0))
         else:
-            is_bg_cand = is_bg_cand | ((y_frac > 0.70) & (lum > 180.0) & (chroma < 22.0) & (dist < 80.0))
+            shadow_lum_thr = max(med_fg_lum + 46.0, 96.0) if med_fg_lum < 90.0 else max(med_fg_lum + 52.0, 132.0)
+            shadow_chr_thr = 58.0 if (med_fg_lum < 90.0 and med_fg_chroma < 25.0) else 28.0
+            is_bg_cand = (dist < 38.0) | ((lum > shadow_lum_thr) & (chroma < shadow_chr_thr))
+            y_frac = np.linspace(0.0, 1.0, h)[:, None]
+            if cat_low == "shoes":
+                is_bg_cand = is_bg_cand | ((y_frac > 0.58) & (lum > 148.0) & (chroma < 44.0) & (dist < 120.0))
+            else:
+                is_bg_cand = is_bg_cand | ((y_frac > 0.70) & (lum > 180.0) & (chroma < 22.0) & (dist < 80.0))
     else:
         is_bg_cand = (dist < 26.0) & (chroma < 24.0)
 
@@ -432,8 +436,8 @@ def _isolate_from_clean_white_studio_bg(studio_pil: Image.Image, category: str =
 
     fg_mask = ~outer_bg
     inner_holes = ndimage.binary_fill_holes(fg_mask) ^ fg_mask
-    if np.any(inner_holes):
-        hole_thr = max(med_fg_lum + 46.0, 96.0) if med_fg_lum < 90.0 else (max(med_fg_lum + 55.0, 138.0) if med_fg_lum < 140.0 else (192.0 if cat_low == "bottom" else 212.0))
+    if np.any(inner_holes) and med_fg_lum < 155.0:
+        hole_thr = max(med_fg_lum + 46.0, 96.0) if med_fg_lum < 90.0 else max(med_fg_lum + 55.0, 138.0)
         hole_chr = 58.0 if (med_fg_lum < 90.0 and med_fg_chroma < 25.0) else 28.0
         # Yoqa/beldagi kichik ichki birkani saqlab, qo'ltiq va yeng orasidagi oq/kulrang fon bo'shlig'ini ochamiz
         yy_h = np.linspace(0.0, 1.0, h)[:, None]
@@ -573,9 +577,19 @@ def _scrub_promo_fire_stickers_rgba(rgba_img: Image.Image) -> Image.Image:
     if not np.any(scrub_mask):
         return rgba
 
-    # Stikerning tashqi qora/qizil hoshiyasini ham qo'shib tozalash
-    scrub_mask = ndimage.binary_dilation(scrub_mask, iterations=4)
-    arr[scrub_mask, 3] = 0
+    # Olov halqasi ichidagi qora doira va '加绒加厚' xitoy yozuvini butunlay yopib (binary_closing + fill_holes) o'chiramiz,
+    # lekin kiyimning ichki tanasiga kirib ketmasligi uchun faqat burchak/chet (periph) sohasida kengaytiramiz!
+    badge_closed = ndimage.binary_fill_holes(ndimage.binary_closing(scrub_mask, iterations=20))
+    badge_full = ndimage.binary_dilation(badge_closed, iterations=7) & (periph | ndimage.binary_dilation(scrub_mask, iterations=12))
+    arr[badge_full, 3] = 0
+    # Uzilib qolgan olov uchlari qolmasligi uchun asosiy kiyim bo'lagini saqlaymiz
+    rem_fg = arr[:, :, 3] > 20
+    lab_rem, n_rem = ndimage.label(rem_fg)
+    if n_rem > 1:
+        sz_rem = ndimage.sum(rem_fg, lab_rem, range(1, n_rem + 1))
+        max_rem = float(np.max(sz_rem)) if len(sz_rem) else 0.0
+        drop_tiny = ~np.isin(lab_rem, [i_r + 1 for i_r, s_r in enumerate(sz_rem) if s_r >= max_rem * 0.16])
+        arr[drop_tiny, 3] = 0
     out = Image.fromarray(arr, mode="RGBA")
     for k, v in rgba_img.info.items():
         out.info[k] = v

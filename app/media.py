@@ -625,12 +625,19 @@ def create_look_collage(
     price_str = f"{total_price_uzs:,}".replace(",", " ") + " so'm"
     clean_title = _clean_canvas_text(look_title)
 
+    hdr_badge = f"{_clean_canvas_text(shop_brand).upper()} • V3.5 CAPSULE"
+    f_badge = _load_font(18, bold=True)
+    bb_b = draw.textbbox((0, 0), hdr_badge, font=f_badge)
+    bw_b = bb_b[2] - bb_b[0]
+    draw.rounded_rectangle([(width - bw_b) // 2 - 20, 22, (width + bw_b) // 2 + 20, 52], radius=15, fill=(24, 24, 28, 210), outline=GOLD_ACCENT, width=2)
+    draw.text(((width - bw_b) // 2, 26), hdr_badge, fill=GOLD_ACCENT, font=f_badge)
+
     hdr_text = "RASMDA:" if ("diplomat" in clean_title.lower() or "klassik" in clean_title.lower() or "old money" in clean_title.lower()) else "TRENDA YURGAN LOOKGA OBZOR"
-    f_hdr = _fit_font(draw, hdr_text, width - 120, start_size=44, min_size=26, bold=True)
+    f_hdr = _fit_font(draw, hdr_text, width - 120, start_size=42, min_size=26, bold=True)
     bbox = draw.textbbox((0, 0), hdr_text, font=f_hdr)
     tw = bbox[2] - bbox[0]
-    draw.text(((width - tw) // 2 + 2, 58 + 3), hdr_text, fill=(0, 0, 0, 170), font=f_hdr)
-    draw.text(((width - tw) // 2, 58), hdr_text, fill=(255, 255, 255, 255), font=f_hdr)
+    draw.text(((width - tw) // 2 + 2, 64 + 3), hdr_text, fill=(0, 0, 0, 170), font=f_hdr)
+    draw.text(((width - tw) // 2, 64), hdr_text, fill=(255, 255, 255, 255), font=f_hdr)
 
     cutouts: list[Image.Image] = []
     max_items = min(max(len(images), 1), 5)
@@ -684,15 +691,15 @@ def create_look_collage(
     for cut, slot in zip(cutouts, slots):
         _paste_cutout_with_shadow(canvas, cut, slot)
 
-    # Pastda faqat ixcham, minimalistik ma'lumot chizig'i (ekranni to'sib qo'ymaydigan)
+    # Pastda V3.5 oltin hoshiyali minimalistik ma'lumot kapsulasi
     bar_str = f"{clean_title}  •  50% oldindan: {half_str}  (To'liq: {price_str})"
     f_bar = _fit_font(draw, bar_str, width - 120, start_size=24, min_size=16, bold=True)
     b_box = draw.textbbox((0, 0), bar_str, font=f_bar)
     bw = b_box[2] - b_box[0]
     pill_x0 = max(36, (width - bw) // 2 - 28)
     pill_x1 = min(width - 36, (width + bw) // 2 + 28)
-    draw.rounded_rectangle([pill_x0, height - 88, pill_x1, height - 28], radius=30, fill=(20, 20, 23, 215))
-    draw.text(((width - bw) // 2, height - 73), bar_str, fill=(242, 242, 245), font=f_bar)
+    draw.rounded_rectangle([pill_x0, height - 88, pill_x1, height - 28], radius=30, fill=(18, 19, 24, 232), outline=GOLD_ACCENT, width=2)
+    draw.text(((width - bw) // 2, height - 73), bar_str, fill=(246, 246, 249), font=f_bar)
 
     return canvas.convert("RGB")
 

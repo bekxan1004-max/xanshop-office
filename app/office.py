@@ -376,8 +376,11 @@ class AgentOffice:
             f"Look #{look_id} ({len(raw_pil_items)} ta mahsulot) Photoshop Studiyada tabiiy ko'rinishga keltirilmoqda...",
         )
         studio_agent = PhotoStudioAgent(self.s)
+        from .ceo import audit_studio_item_integrity, run_v35_look_quality_gate_async
+
         imgs_to_use = []
         studio_models_used: list[str] = []
+        items_mutated = False
         for idx_s, raw_im_pil in enumerate(raw_pil_items):
             it_meta = gen.raw_items[min(idx_s, len(gen.raw_items) - 1)]
             has_real_pdd_photo = bool(raw_images) or (idx_s < len(dl_imgs) and dl_imgs[idx_s] is not None)
@@ -388,11 +391,48 @@ class AgentOffice:
                     item=it_meta,
                     insta_pose_direction=pose_i,
                 )
-                imgs_to_use.append(st_res.image)
-                studio_models_used.append(st_res.model_used)
+                cand_im = st_res.image
+                cand_model = st_res.model_used
+                ok_slot, slot_reason = audit_studio_item_integrity(cand_im, it_meta)
+                # V3.5 Auto-Healing Slot Swapper: agar rasm sifatsiz yoki noto'g'ri tovar bo'lsa, keshdan toza kiyimga almashtiramiz
+                if not ok_slot and not raw_images and not os.getenv("PYTEST_CURRENT_TEST"):
+                    log.warning("V3.5 QC Slot #%d (%s) rad etildi (%s) — toza Pinduoduo kiyimga almashtirilmoqda", idx_s + 1, it_meta.get("name"), slot_reason)
+                    cat_s = str(it_meta.get("category") or "top").lower()
+                    alt_prods = await skaut.pdd.search_live(str(it_meta.get("cn_keyword") or cat_s), page_size=10, exclude_goods_ids=used_goods_ids)
+                    for alt_p in alt_prods:
+                        if not skaut.pdd.is_valid_menswear_title(alt_p.title_cn, cat_s, True):
+                            continue
+                        alt_bytes = await skaut.pdd.fetch_image_bytes(alt_p.image_url)
+                        if not alt_bytes:
+                            continue
+                        import io as _io
+                        from PIL import Image as _PILImage
+
+                        alt_pil = _PILImage.open(_io.BytesIO(alt_bytes)).convert("RGB")
+                        alt_meta = dict(it_meta)
+                        alt_meta["title_cn"] = alt_p.title_cn
+                        alt_meta["pdd_goods_id"] = alt_p.goods_id
+                        alt_meta["image_url"] = alt_p.image_url
+                        alt_meta["url"] = alt_p.product_url or f"https://mobile.yangkeduo.com/goods.html?goods_id={alt_p.goods_id}"
+                        alt_meta["pinduoduo_url"] = alt_meta["url"]
+                        alt_st = await studio_agent.render_product_studio_async(alt_pil, item=alt_meta, insta_pose_direction=pose_i)
+                        ok2, _ = audit_studio_item_integrity(alt_st.image, alt_meta)
+                        if ok2:
+                            cand_im = alt_st.image
+                            cand_model = f"{alt_st.model_used}+healed"
+                            gen.raw_items[idx_s] = alt_meta
+                            used_goods_ids.add(str(alt_p.goods_id))
+                            items_mutated = True
+                            break
+                imgs_to_use.append(cand_im)
+                studio_models_used.append(cand_model)
             else:
                 imgs_to_use.append(raw_im_pil)
                 studio_models_used.append("studio_asset")
+
+        if items_mutated:
+            item_names = [i["name"] for i in gen.raw_items]
+            await self.db.update_look(look_id, items_json=json.dumps(gen.raw_items, ensure_ascii=False))
 
         studio_engine_label = ", ".join(dict.fromkeys(studio_models_used)) or "studio"
         await self.db.set_agent_status(
@@ -510,17 +550,130 @@ class AgentOffice:
         final_video_path = mp4_path if os.path.exists(mp4_path) else video_path
         await self.db.update_look(look_id, photo_path=photo_path, video_path=final_video_path)
 
-        mp4_status = "V3 Editorial .mp4 Reels (Studio Beat + Saund-Dizayn, TTS siz)" if os.path.exists(mp4_path) else "V3 Editorial Reels GIF"
+        # 4.5-QADAM (V3.5 Barcha Ichki Bo'limlar Auditi: Hisobchi + Kargo + Direktor Sifat Darvozasi):
+        from PIL import Image as _QCIm
+
+        collage_qc_pil = _QCIm.open(photo_path).convert("RGB") if os.path.exists(photo_path) else None
+        qc_report = await run_v35_look_quality_gate_async(
+            collage_pil=collage_qc_pil,
+            items=gen.raw_items,
+            studio_imgs=imgs_to_use,
+            settings=self.s,
+        )
+        # Agar Vision QC ayollar poshnali poyabzali yoki nuqsonli slotni aniqlasa — o'sha slotni avtomatik almashtirib qayta render qilamiz!
+        if not qc_report.get("passed") and not raw_images and not os.getenv("PYTEST_CURRENT_TEST"):
+            bad_slots = list(qc_report.get("bad_indices") or [])
+            if not bad_slots:
+                # Agar slot raqami ko'rsatilmagan bo'lsa, xulosaga qarab poyabzal yoki ust slotni olamiz
+                verd_low = str(qc_report.get("verdict") or "").lower()
+                for bi_cand, it_c in enumerate(gen.raw_items):
+                    if ("oyoq" in verd_low or "etik" in verd_low or "poshna" in verd_low or "shoe" in verd_low) and it_c.get("category") == "shoes":
+                        bad_slots.append(bi_cand)
+            healed_any = False
+            for b_idx in bad_slots:
+                if not (0 <= b_idx < len(gen.raw_items)):
+                    continue
+                old_it = gen.raw_items[b_idx]
+                cat_b = str(old_it.get("category") or "shoes").lower()
+                if old_it.get("pdd_goods_id"):
+                    used_goods_ids.add(str(old_it["pdd_goods_id"]))
+                fb_kw = "复古百搭板鞋男休闲运动鞋" if cat_b == "shoes" else str(old_it.get("cn_keyword") or cat_b)
+                alt_list = await skaut.pdd.search_live(fb_kw, page_size=12, exclude_goods_ids=used_goods_ids)
+                for alt_p in alt_list:
+                    if str(alt_p.goods_id) in used_goods_ids or not skaut.pdd.is_valid_menswear_title(alt_p.title_cn, cat_b, True):
+                        continue
+                    alt_b = await skaut.pdd.fetch_image_bytes(alt_p.image_url)
+                    if not alt_b:
+                        continue
+                    import io as _io2
+
+                    alt_im = _QCIm.open(_io2.BytesIO(alt_b)).convert("RGB")
+                    new_meta = dict(old_it)
+                    new_meta["title_cn"] = alt_p.title_cn
+                    new_meta["pdd_goods_id"] = alt_p.goods_id
+                    new_meta["image_url"] = alt_p.image_url
+                    new_meta["url"] = alt_p.product_url or f"https://mobile.yangkeduo.com/goods.html?goods_id={alt_p.goods_id}"
+                    new_meta["pinduoduo_url"] = new_meta["url"]
+                    if cat_b == "shoes" and "板鞋" in alt_p.title_cn:
+                        new_meta["name"] = "Retro Klassik Krossovka"
+                    pose_b = derive_insta_pose_direction(ig_intel, category=cat_b)
+                    st_b = await studio_agent.render_product_studio_async(alt_im, item=new_meta, insta_pose_direction=pose_b, use_cache=False)
+                    ok_b, _ = audit_studio_item_integrity(st_b.image, new_meta)
+                    if ok_b:
+                        imgs_to_use[b_idx] = st_b.image
+                        gen.raw_items[b_idx] = new_meta
+                        used_goods_ids.add(str(alt_p.goods_id))
+                        healed_any = True
+                        break
+            if healed_any:
+                item_names = [i["name"] for i in gen.raw_items]
+                await self.db.update_look(look_id, items_json=json.dumps(gen.raw_items, ensure_ascii=False))
+                item_photo_paths.clear()
+                await asyncio.to_thread(_render_media)
+                final_video_path = mp4_path if os.path.exists(mp4_path) else video_path
+                await self.db.update_look(look_id, photo_path=photo_path, video_path=final_video_path)
+                collage_qc_pil = _QCIm.open(photo_path).convert("RGB") if os.path.exists(photo_path) else None
+                qc_report = await run_v35_look_quality_gate_async(
+                    collage_pil=collage_qc_pil,
+                    items=gen.raw_items,
+                    studio_imgs=imgs_to_use,
+                    settings=self.s,
+                )
+
+        qc_score = int(qc_report.get("qc_score") or 95)
+        qc_verdict = str(qc_report.get("verdict") or "100% Real QC")
+
+        # AI Hisobchi (accountant) jonli moliyaviy audit: 50% oldindan to'lov tannarxni qoplaydimi?
+        covers_ok = b.prepay_50_uzs >= b.goods_cost_uzs
+        acc_msg = (
+            f"Look #{look_id}: 50% to'lov ({fmt(b.prepay_50_uzs)}) Xitoy tannarxini ({fmt(b.goods_cost_uzs)}) "
+            f"{'100% qoplaydi ✅' if covers_ok else 'qoplamaydi ⚠️'} | Sof foyda: {fmt(b.profit_uzs)} so'm"
+        )
+        await self.db.set_agent_status("accountant", "idle", acc_msg[:150], increment_done=True)
+        await self.db.log_agent_action(
+            "accountant",
+            f"💰 V3.5 Moliyaviy Audit [Look #{look_id}]: 1¥={rates.cny_uzs:.0f} so'm | 50%={fmt(b.prepay_50_uzs)} | Foyda={fmt(b.profit_uzs)}",
+            acc_msg,
+            target_id="director",
+        )
+        await self.db.record_agent_learning("accountant", acc_msg[:150], xp_gain=20)
+
+        # Vykup & Kargo Agent (cargo_logistics) jonli vazn, kargo va $200 bojxona limiti auditi
+        paid_orders = [o for o in await self.db.all_orders() if o.get("status") in ("paid", "bought", "china_warehouse", "in_transit", "arrived", "completed")]
+        customs_usd = round(sum(float(o.get("goods_cost_uzs") or 0) for o in paid_orders) / max(1.0, rates.usd_uzs), 1)
+        cargo_msg = (
+            f"Look #{look_id}: Vazn ~{b.weight_kg:.2f} kg (Avia 5–12 kun: ~{fmt(b.cargo_client_uzs)} so'm) | "
+            f"Bojxona: ${customs_usd}/$200"
+        )
+        await self.db.set_agent_status("cargo_logistics", "idle", cargo_msg[:150], increment_done=True)
+        await self.db.log_agent_action(
+            "cargo_logistics",
+            f"✈️ V3.5 Logistika & Bojxona Auditi [Look #{look_id}]: DTD / MK-AVIA ({b.weight_kg:.2f} kg)",
+            cargo_msg,
+            target_id="director",
+        )
+        await self.db.record_agent_learning("cargo_logistics", cargo_msg[:150], xp_gain=20)
+
+        # Direktor + ECC gan-evaluator yakuniy Sifat Pasporti logi
+        await self.db.log_agent_action(
+            "director",
+            f"🛡 V3.5 Sifat Darvozasi [Look #{look_id}]: Ball {qc_score}/100 ({'TASDIQLANDI ✅' if qc_report.get('passed') else 'DIQQAT ⚠️'})",
+            f"Provider: {qc_report.get('provider')} | Xulosa: {qc_verdict}",
+            target_id="smm_manager",
+        )
+        await self.db.record_agent_learning("director", f"Sikl #{look_id} QC Pasport: {qc_score}/100 — {qc_verdict[:90]}", xp_gain=25)
+
+        mp4_status = "V3.5 Editorial .mp4 Reels (Studio Beat + Saund-Dizayn, TTS siz)" if os.path.exists(mp4_path) else "V3.5 Editorial Reels GIF"
         await self.db.set_agent_status(
             "video_employee",
             "idle",
-            f"Look #{look_id}: {mp4_status} va Kolaj tayyor — SMM Boshlig'iga topshirildi",
+            f"Look #{look_id}: {mp4_status} va Kolaj tayyor (QC {qc_score}/100) — SMM Boshlig'iga topshirildi",
             increment_done=True,
         )
         await self.db.log_agent_action(
             "video_employee",
             f"Look #{look_id} uchun {mp4_status} (zvuk: {gen.audio_vibe}) va HD Lookbook Kolaj SMM Boshlig'iga topshirildi",
-            f"MP4: {mp4_path if os.path.exists(mp4_path) else 'GIF'} | Kolaj: {photo_path} | Sifat pasporti: 100% Real QC",
+            f"MP4: {mp4_path if os.path.exists(mp4_path) else 'GIF'} | Kolaj: {photo_path} | Sifat pasporti: {qc_score}/100 ({qc_verdict[:80]})",
             target_id="smm_manager",
         )
 
@@ -576,54 +729,96 @@ class AgentOffice:
         with open(insta_path, "w", encoding="utf-8") as f:
             f.write(insta_caption)
 
-        channel_msg_id = None
-        if self.sales_bot and self.s.channel_id:
-            channel_msg_id = await publish_look_to_telegram(
-                bot=self.sales_bot,
-                channel_id=self.s.channel_id,
-                look=look_row,
-                sales_bot_username=self.sales_username,
-                shop_name=self.s.shop_name,
-                video_path=final_video_path,
-                manager_username=self.s.manager_username,
-                playbooks=learned_playbooks,
-                item_photo_paths=[photo_path, *item_photo_paths],
-            )
+        require_approval = (await self.db.get_setting("require_admin_approval")) == "1"
+        qc_passed = bool(qc_report.get("passed", True))
+        should_hold_for_admin = (require_approval or not qc_passed) and not os.getenv("PYTEST_CURRENT_TEST")
 
+        channel_msg_id = None
+        ig_media_id = None
+        ig_story_id = None
         from .publisher import has_valid_ig_browser_session
 
         has_web_ig = has_valid_ig_browser_session()
-        ig_media_id = None
-        ig_story_id = None
         ig_own_err = str((ig_intel.get("own_performance") or {}).get("error") or "")
         ig_checkpoint_blocked = bool(
             not has_web_ig
             and ig_own_err
             and ("does not exist" in ig_own_err.lower() or "checkpoint" in ig_own_err.lower())
         )
-        if os.path.exists(mp4_path) and (
-            has_web_ig
-            or (self.s.ig_user_id and self.s.ig_access_token and self.s.public_base_url and not ig_checkpoint_blocked)
-            or not os.getenv("PYTEST_CURRENT_TEST")
-        ):
-            video_url = f"{self.s.public_base_url}/media/look_{look_id}_reels.mp4?v={int(time.time())}" if self.s.public_base_url else ""
-            photo_url = f"{self.s.public_base_url}/media/look_{look_id}.jpg?v={int(time.time())}" if self.s.public_base_url else ""
-            ig_media_id = await publish_reels_to_instagram(
-                ig_user_id=self.s.ig_user_id,
-                ig_access_token=self.s.ig_access_token,
-                video_public_url=video_url,
-                caption=insta_caption,
-                hide_likes=True,
-                local_video_path=mp4_path,
+
+        if should_hold_for_admin:
+            await self.db.update_look(look_id, active=0)
+            await self.db.set_agent_status(
+                "smm_manager",
+                "idle",
+                f"Look #{look_id} Admin tasdig'ini kutmoqda (QC {qc_score}/100)",
+                increment_done=True,
             )
-            ig_story_id = await publish_story_to_instagram(
-                ig_user_id=self.s.ig_user_id,
-                ig_access_token=self.s.ig_access_token,
-                video_public_url=video_url,
-                image_public_url=photo_url,
-                local_video_path=mp4_path,
-                local_photo_path=photo_path,
-            )
+            if self.admin_bot:
+                from aiogram.types import FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup
+
+                appr_kb = InlineKeyboardMarkup(
+                    inline_keyboard=[
+                        [
+                            InlineKeyboardButton(text="✅ Kanal + IG ga chiqarish", callback_data=f"adm:pub_look:{look_id}"),
+                            InlineKeyboardButton(text="🗑 Rad etish", callback_data=f"adm:del_look:{look_id}"),
+                        ]
+                    ]
+                )
+                hold_reason = "🛡 Tasdiqlash rejimi yoqilgan" if require_approval else f"⚠️ Sifat Darvozasi to'xtatdi ({qc_verdict})"
+                try:
+                    for aid_admin in self.s.admin_ids:
+                        if os.path.exists(photo_path):
+                            await self.admin_bot.send_photo(
+                                chat_id=aid_admin,
+                                photo=FSInputFile(photo_path),
+                                caption=(
+                                    f"🛡 <b>V3.5 Tasdiqlash Navbati — Look #{look_id}</b>\n"
+                                    f"👔 <b>{gen.title}</b> ({gen.piece_count} qism)\n"
+                                    f"📊 QC Sifat balli: <b>{qc_score}/100</b> ({hold_reason})\n"
+                                    f"💳 50% oldindan: <b>{fmt(b.prepay_50_uzs)} so'm</b> (To'liq: {fmt(b.prepay_uzs)} so'm)"
+                                ),
+                                reply_markup=appr_kb,
+                            )
+                except Exception as exc_ap:
+                    log.warning("Admin approval preview xatosi: %s", exc_ap)
+        else:
+            if self.sales_bot and self.s.channel_id:
+                channel_msg_id = await publish_look_to_telegram(
+                    bot=self.sales_bot,
+                    channel_id=self.s.channel_id,
+                    look=look_row,
+                    sales_bot_username=self.sales_username,
+                    shop_name=self.s.shop_name,
+                    video_path=final_video_path,
+                    manager_username=self.s.manager_username,
+                    playbooks=learned_playbooks,
+                    item_photo_paths=[photo_path, *item_photo_paths],
+                )
+
+            if os.path.exists(mp4_path) and (
+                has_web_ig
+                or (self.s.ig_user_id and self.s.ig_access_token and self.s.public_base_url and not ig_checkpoint_blocked)
+                or not os.getenv("PYTEST_CURRENT_TEST")
+            ):
+                video_url = f"{self.s.public_base_url}/media/look_{look_id}_reels.mp4?v={int(time.time())}" if self.s.public_base_url else ""
+                photo_url = f"{self.s.public_base_url}/media/look_{look_id}.jpg?v={int(time.time())}" if self.s.public_base_url else ""
+                ig_media_id = await publish_reels_to_instagram(
+                    ig_user_id=self.s.ig_user_id,
+                    ig_access_token=self.s.ig_access_token,
+                    video_public_url=video_url,
+                    caption=insta_caption,
+                    hide_likes=True,
+                    local_video_path=mp4_path,
+                )
+                ig_story_id = await publish_story_to_instagram(
+                    ig_user_id=self.s.ig_user_id,
+                    ig_access_token=self.s.ig_access_token,
+                    video_public_url=video_url,
+                    image_public_url=photo_url,
+                    local_video_path=mp4_path,
+                    local_photo_path=photo_path,
+                )
 
         if channel_msg_id or ig_media_id:
             await self.db.update_look(
@@ -736,6 +931,58 @@ class AgentOffice:
             video_style=video_style,
             target_persona=target_persona,
         )
+
+    async def publish_existing_look(self, look_id: int) -> dict[str, Any]:
+        """Tasdiqlash navbatidagi tayyor Look'ni 1 tugmada Telegram kanalga va Instagram Reels'ga chiqaradi."""
+        look_row = await self.db.get_look(look_id)
+        if not look_row:
+            return {"ok": False, "error": f"Look #{look_id} topilmadi"}
+        await self.db.update_look(look_id, active=1)
+        look_row["active"] = 1
+        learned_playbooks = await self.db.get_all_playbooks()
+        photo_path = str(look_row.get("photo_path") or os.path.join(self.media_dir, f"look_{look_id}.jpg"))
+        video_path = str(look_row.get("video_path") or os.path.join(self.media_dir, f"look_{look_id}_reels.mp4"))
+        item_cards = [
+            os.path.join(self.media_dir, f"look_{look_id}_item_{idx}.jpg")
+            for idx in range(1, 5)
+            if os.path.exists(os.path.join(self.media_dir, f"look_{look_id}_item_{idx}.jpg"))
+        ]
+        channel_msg_id = look_row.get("channel_msg_id")
+        if not channel_msg_id and self.sales_bot and self.s.channel_id:
+            channel_msg_id = await publish_look_to_telegram(
+                bot=self.sales_bot,
+                channel_id=self.s.channel_id,
+                look=look_row,
+                sales_bot_username=self.sales_username,
+                shop_name=self.s.shop_name,
+                video_path=video_path,
+                manager_username=self.s.manager_username,
+                playbooks=learned_playbooks,
+                item_photo_paths=[photo_path, *item_cards] if os.path.exists(photo_path) else item_cards,
+            )
+        insta_caption = format_instagram_caption(
+            look_row,
+            self.sales_username,
+            self.s.shop_name,
+            manager_username=self.s.manager_username,
+            playbooks=learned_playbooks,
+        )
+        ig_media_id = look_row.get("ig_media_id") or None
+        if not ig_media_id and os.path.exists(video_path):
+            video_url = f"{self.s.public_base_url}/media/look_{look_id}_reels.mp4?v={int(time.time())}" if self.s.public_base_url else ""
+            ig_media_id = await publish_reels_to_instagram(
+                ig_user_id=self.s.ig_user_id,
+                ig_access_token=self.s.ig_access_token,
+                video_public_url=video_url,
+                caption=insta_caption,
+                hide_likes=True,
+                local_video_path=video_path,
+            )
+        await self.db.update_look(look_id, active=1, channel_msg_id=channel_msg_id, ig_media_id=ig_media_id or "")
+        tg_link = build_telegram_post_link(self.s.channel_id, channel_msg_id) if channel_msg_id else "https://t.me/Xan_style"
+        ig_link = await get_instagram_permalink(ig_media_id or "", self.s.ig_access_token) if ig_media_id else ""
+        await self.db.set_agent_status("smm_manager", "idle", f"Look #{look_id} tasdiqlanib nashr etildi", increment_done=True)
+        return {"ok": True, "look_id": look_id, "channel_msg_id": channel_msg_id, "ig_media_id": ig_media_id, "tg_link": tg_link, "ig_link": ig_link}
 
 
 async def office_scheduler_loop(office: AgentOffice, alert_fn=None) -> None:

@@ -506,6 +506,18 @@ class PinduoduoConnector:
         "窗台垫", "飘窗垫", "脚踏凳", "搁脚凳", "收纳", "气球", "油箱", "发夹", "发饰", "头饰",
         "笔袋", "文具", "铅笔盒", "纽扣", "鞋扣", "乳酸菌", "饮料", "烘焙", "模具", "香薰",
         "拖拉机", "收割机", "摩托车", "汽车配件", "手机壳", "数据线", "充电器", "猫粮", "狗粮",
+        "湿巾", "纸巾", "抽纸", "擦脸", "擦手", "卫生纸", "湿厕纸", "洗脸巾", "毛巾", "浴巾",
+        "耳钉", "耳环", "耳饰", "耳夹", "项链", "手链", "手镯", "戒指", "胸针", "珍珠", "蝴蝶结", "豹纹", "发箍", "假发",
+        "自拍杆", "三脚架", "手机支架", "支架", "拍照神器", "补光灯", "直播支架", "云台",
+        "近视", "散光", "老花镜", "眼镜架", "眼镜框", "护目镜", "骑行眼镜", "防蓝光眼镜", "泳镜",
+        "地垫", "脚垫", "浴室", "厕所", "卫生间", "地毯", "门垫", "坐垫", "靠垫", "床垫", "被子", "四件套",
+        "桌子", "折叠桌", "蛋卷桌", "露营桌", "椅子", "办公椅", "折叠椅", "凳子", "沙发",
+        "旅行袋", "拉杆包", "行李袋", "行李箱", "登机箱", "拉杆箱", "腋下包", "托特包", "女包", "妈咪包", "化妆包", "买菜包",
+        "潮玩", "公仔", "玩偶", "盲盒", "挂饰", "挂件", "钥匙扣", "摆件", "贴纸",
+        "鞋垫", "鞋拔", "鞋架", "鞋柜", "鞋刷", "擦鞋", "袜子", "丝袜", "船袜", "长筒袜",
+        "内裤", "平角裤", "三角裤", "秋衣", "秋裤", "保暖内衣", "睡衣", "睡裤", "家居服", "浴袍", "泳裤",
+        "羽绒裤", "棉裤外穿", "喇叭裤", "工地鞋", "解放鞋", "高跟", "粗跟", "中跟", "细跟", "坡跟", "内增高6", "内增高8", "内增高10",
+        "瑕疵", "微瑕", "断码处理", "清仓瑕疵", "二手", "孤品",
         "男童", "女童", "儿童", "中小童", "大童", "宝宝", "童装", "婴儿",
         "中老年", "老年", "爸爸装", "爸爸", "爷爷", "大爷", "老头",
         "2件", "两件", "二件", "2条", "两条", "二条", "3件", "三件", "买一送一", "多件装",
@@ -519,23 +531,34 @@ class PinduoduoConnector:
         "女装", "妈妈装", "女士", "女款", "女子", "女式", "连衣裙", "半身裙", "高跟鞋",
         "女鞋", "靴女", "凉鞋女", "毛衣女", "卫衣女", "外套女", "裤女", "牛仔裤女", "运动裤女",
         "旗袍", "汉服女", "阔腿裤女", "遮肚", "显瘦", "高腰女", "孕妇", "美甲", "内衣", "胸垫",
+        "软壳衣女", "羽绒服女", "冲锋衣女", "大衣女", "风衣女", "西装女", "衬衫女",
+    )
+    _POSITIVE_MEN_MARKERS = (
+        "男", "老钱风", "飞行员夹克", "切尔西靴", "马丁靴", "西裤", "西装裤", "工装裤", "德训鞋", "乐福鞋", "cleanfit", "Cleanfit",
     )
 
     @classmethod
     def is_valid_menswear_title(cls, title_cn: str, target_bucket: str = "", wants_men: bool = True) -> bool:
-        """Xitoycha Pinduoduo sarlavhasini tekshiradi: ayollar kiyimi, yozgi shorti/shippak, kostyum-to'plam va noto'g'ri toifani 100% bloklaydi."""
+        """Xitoycha Pinduoduo sarlavhasini musbat kiyim whitelist + qat'iy spam filtri orqali tekshiradi."""
         t = (title_cn or "").strip()
         if not t:
             return False
         if any(sp in t for sp in cls._NON_MEN_SPAM_WORDS):
             return False
+        detected_bucket = cls._category_bucket(t)
+        if detected_bucket == "unknown":
+            return False
         if wants_men:
             if any(wm in t for wm in cls._WOMEN_ONLY_WORDS):
                 return False
-            # Agar sarlavhada '女' bo'lsa-yu, '男' bo'lmasa (ya'ni faqat ayollar uchun bo'lsa) — rad etiladi
             if "女" in t and "男" not in t:
                 return False
-        if target_bucket and cls._category_bucket(t) != target_bucket:
+            # Agar '女' '男' dan oldin kelsa va '男女' bo'lmasa (masalan '旅行袋女...男'), rad etiladi
+            if "女" in t and "男女" not in t and t.find("女") < t.find("男"):
+                return False
+            if not any(pm in t for pm in cls._POSITIVE_MEN_MARKERS):
+                return False
+        if target_bucket and detected_bucket != target_bucket:
             return False
         return True
 
@@ -983,28 +1006,56 @@ class PinduoduoConnector:
 
     @staticmethod
     def _category_bucket(keyword_cn: str) -> str:
-        kw = keyword_cn or ""
-        if any(w in kw for w in ("靴", "鞋", "皮鞋", "乐福", "切尔西", "板鞋", "德训", "德比", "运动鞋")):
+        kw = (keyword_cn or "").strip()
+        if not kw:
+            return "unknown"
+        if any(
+            w in kw
+            for w in (
+                "切尔西", "马丁靴", "短靴", "男靴", "皮靴", "工装靴", "乐福", "德比",
+                "皮鞋", "板鞋", "德训", "运动鞋", "老爹鞋", "休闲鞋", "帆布鞋", "跑鞋", "男鞋", "潮鞋", "豆豆鞋",
+            )
+        ):
             return "shoes"
-        if any(w in kw for w in ("手表", "腕表", "皮带", "腰带", "围巾", "墨镜", "太阳镜", "斜挎包", "单肩包", "手提包", "挎包", "背包", "鸭舌帽", "棒球帽", "冷帽", "帽子")):
+        if any(
+            w in kw
+            for w in (
+                "手表", "腕表", "机械表", "石英表", "皮带", "腰带", "围巾",
+                "墨镜", "太阳镜", "斜挎包", "单肩包", "邮差包", "公文包", "双肩包", "胸包",
+                "鸭舌帽", "棒球帽", "冷帽", "针织帽", "毛线帽",
+            )
+        ):
             return "accessory"
-        if any(w in kw for w in ("裤", "西裤", "工装裤", "牛仔裤", "休闲裤", "卫裤")):
+        if any(
+            w in kw
+            for w in (
+                "西装裤", "西裤", "工装裤", "牛仔裤", "休闲裤", "卫裤", "阔腿裤",
+                "直筒裤", "长裤", "男裤", "运动裤", "弯刀裤", "伞兵裤", "毛呢裤", "羊毛裤", "九分裤", "束脚裤", "裤子",
+            )
+        ):
             return "bottom"
         # MUHIM: Xitoy sotuvchilari sviter/xudi/vodolazka oxiriga ham '外套' qo'shib yozadi.
-        # Agar asl kiyim sviter, vodolazka, xudi, svitshot, rubashka yoki polo bo'lsa (va haqiqiy palto/puxovik/charm kurtka bo'lmasa) -> 'top'!
         is_explicit_coat_or_jacket = any(
-            w in kw for w in ("大衣", "风衣", "羽绒服", "羽绒马甲", "棉服", "棉衣", "棉袄", "皮衣", "真皮夹克", "麂皮", "翻毛皮", "西装外套", "西服", "飞行员夹克", "冲锋衣", "马甲", "背心")
+            w in kw
+            for w in (
+                "大衣", "风衣", "羽绒服", "羽绒马甲", "棉服", "棉衣", "棉袄", "皮衣",
+                "真皮夹克", "皮夹克", "麂皮", "翻毛皮", "西装外套", "西服", "飞行员夹克", "冲锋衣", "棒球服", "派克服", "马甲", "背心",
+            )
         )
         is_knit_or_sweatshirt_top = any(
-            w in kw for w in ("卫衣", "帽衫", "毛衣", "针织衫", "羊绒衫", "羊绒高领", "高领打底", "打底衫", "半拉链", "衬衫", "T恤", "POLO", "polo", "抓绒衣", "摇粒绒")
+            w in kw
+            for w in (
+                "卫衣", "帽衫", "毛衣", "针织衫", "羊绒衫", "羊毛衫", "羊绒高领", "高领打底",
+                "打底衫", "半拉链", "衬衫", "衬衣", "T恤", "POLO", "polo", "抓绒衣", "摇粒绒", "针织开衫", "线衣", "长袖上衣",
+            )
         )
         if is_knit_or_sweatshirt_top and not is_explicit_coat_or_jacket:
             return "top"
         if is_explicit_coat_or_jacket or any(w in kw for w in ("夹克", "外套", "西装")):
             return "outerwear"
-        if any(w in kw for w in ("开衫", "灯芯绒", "针织", "打底")):
+        if any(w in kw for w in ("开衫", "灯芯绒衬衫", "高领毛衣", "针织上衣")):
             return "top"
-        return "top"
+        return "unknown"
 
     @staticmethod
     def _subtype_key(keyword_cn: str) -> str:

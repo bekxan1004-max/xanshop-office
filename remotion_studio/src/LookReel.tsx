@@ -49,20 +49,23 @@ export const LookReel: React.FC<LookReelProps> = ({
       ? items
       : [{ name: "Kiyim", priceUzs: 400000, imageFile: "" }];
 
-  // 1-qism (0s - 3.4s): @_tima_shop uslubidagi toza Flat-Lay Obzor ("RASMDA:" / "TRENDA YURGAN LOOKGA OBZOR")
-  const flatlayFrames = Math.min(102, Math.floor(durationInFrames * 0.44));
+  // 1-qism (0s - 3.1s): @_tima_shop / @stylesh_shop V3.5 Flat-Lay Obzor
+  const flatlayFrames = Math.min(94, Math.floor(durationInFrames * 0.38));
+  const ctaFrames = Math.min(36, Math.floor(durationInFrames * 0.16));
+  const itemsEndFrame = Math.max(flatlayFrames + 18, durationInFrames - ctaFrames);
   const isFlatlayPhase = frame < flatlayFrames;
+  const isCtaPhase = frame >= itemsEndFrame;
 
-  // Beat-drop qorayib o'tish effekti (TIMA_SHOP_UZ_2854 / 2766 4-sekunddagi kabi)
+  // Beat-drop qorayib o'tish effekti
   const beatDropDim = interpolate(
     frame,
-    [flatlayFrames - 9, flatlayFrames, flatlayFrames + 9],
-    [0, 0.78, 0],
+    [flatlayFrames - 7, flatlayFrames, flatlayFrames + 7],
+    [0, 0.82, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
   );
 
-  const remFrames = Math.max(1, durationInFrames - flatlayFrames);
-  const perItemFrames = Math.max(18, Math.floor(remFrames / safeItems.length));
+  const remFrames = Math.max(1, itemsEndFrame - flatlayFrames);
+  const perItemFrames = Math.max(16, Math.floor(remFrames / safeItems.length));
   const activeIdx = Math.min(
     safeItems.length - 1,
     Math.max(0, Math.floor((frame - flatlayFrames) / perItemFrames))
@@ -76,14 +79,14 @@ export const LookReel: React.FC<LookReelProps> = ({
     (lookTitle || "").toLowerCase().includes("klassik");
   const topHookText = isClassic ? "RASMDA:" : "TRENDA YURGAN LOOKGA\nOBZOR";
 
-  const flatlayZoom = interpolate(frame, [0, flatlayFrames], [0.97, 1.04], {
+  const flatlayZoom = interpolate(frame, [0, flatlayFrames], [0.96, 1.035], {
     extrapolateRight: "clamp",
   });
 
   const itemScale = spring({
     frame: localItemFrame,
     fps,
-    config: { damping: 15, stiffness: 120 },
+    config: { damping: 14, stiffness: 135 },
   });
 
   return (
@@ -116,26 +119,48 @@ export const LookReel: React.FC<LookReelProps> = ({
         />
       ) : null}
 
-      {/* Yuqori minimalistik sarlavha ("RASMDA:" yoki "TRENDA YURGAN LOOKGA OBZOR") */}
+      {/* Yuqori V3.5 Luxury Brand Badge + Sarlavha */}
       <div
         style={{
-          paddingTop: isFlatlayPhase ? 90 : 30,
+          paddingTop: isFlatlayPhase ? 68 : 24,
           textAlign: "center",
           zIndex: 2,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: 14,
         }}
       >
         <div
           style={{
-            color: "#FFFFFF",
-            fontSize: isClassic ? 54 : 46,
-            fontWeight: 900,
-            letterSpacing: 1.2,
-            lineHeight: 1.2,
-            whiteSpace: "pre-line",
-            textShadow: "0px 4px 16px rgba(0, 0, 0, 0.65)",
+            backgroundColor: "rgba(232, 197, 107, 0.14)",
+            border: "1px solid rgba(232, 197, 107, 0.45)",
+            borderRadius: 999,
+            padding: "8px 24px",
+            color: "#E8C56B",
+            fontSize: 21,
+            fontWeight: 800,
+            letterSpacing: 2.4,
           }}
         >
-          {isFlatlayPhase ? topHookText : lookTitle.toUpperCase()}
+          {isFlatlayPhase
+            ? "XAN SHOP • V3.5 CAPSULE"
+            : isCtaPhase
+              ? `TAYYOR ${safeItems.length} QISMLI OBRAZ • AVIA 5–12 KUN`
+              : `QISM 0${activeIdx + 1} / 0${safeItems.length} • 100% QC TEKSHIRILGAN`}
+        </div>
+        <div
+          style={{
+            color: "#FFFFFF",
+            fontSize: isFlatlayPhase ? (isClassic ? 54 : 46) : 40,
+            fontWeight: 900,
+            letterSpacing: 1.1,
+            lineHeight: 1.2,
+            whiteSpace: "pre-line",
+            textShadow: "0px 4px 18px rgba(0, 0, 0, 0.72)",
+          }}
+        >
+          {isFlatlayPhase ? topHookText : isCtaPhase ? "HOZIR 50% TO'LOV • QOLGANI KELGANDA" : lookTitle.toUpperCase()}
         </div>
       </div>
 
@@ -152,28 +177,46 @@ export const LookReel: React.FC<LookReelProps> = ({
           margin: "24px 0",
         }}
       >
-        {isFlatlayPhase ? (
+        {isFlatlayPhase || isCtaPhase ? (
           collageFile ? (
             <div
               style={{
                 width: "100%",
                 height: "100%",
-                maxHeight: 1220,
+                maxHeight: 1200,
                 display: "flex",
+                flexDirection: "column",
                 alignItems: "center",
                 justifyContent: "center",
-                transform: `scale(${flatlayZoom})`,
+                transform: `scale(${isCtaPhase ? 0.96 : flatlayZoom})`,
               }}
             >
               <Img
                 src={staticFile(collageFile)}
                 style={{
                   width: "100%",
-                  height: "100%",
+                  height: isCtaPhase ? "86%" : "100%",
                   objectFit: "contain",
-                  filter: "drop-shadow(0px 18px 26px rgba(0, 0, 0, 0.78))",
+                  filter: "drop-shadow(0px 20px 28px rgba(0, 0, 0, 0.82))",
                 }}
               />
+              {isCtaPhase && (
+                <div
+                  style={{
+                    marginTop: 18,
+                    backgroundColor: "#E8C56B",
+                    color: "#111216",
+                    borderRadius: 999,
+                    padding: "14px 36px",
+                    fontSize: 30,
+                    fontWeight: 900,
+                    letterSpacing: 0.8,
+                    boxShadow: "0px 10px 28px rgba(232, 197, 107, 0.35)",
+                  }}
+                >
+                  💬 IZOHDA «+» QOLDIRING — RAZMER TANLAB BERAMIZ!
+                </div>
+              )}
             </div>
           ) : (
             <div

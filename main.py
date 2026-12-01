@@ -131,11 +131,12 @@ async def main() -> None:
         await notify_admins(
             admin_bot,
             s,
-            f"🟢 <b>{s.shop_name} — 24/7 AI AGENT OFFICE (v3.3)</b> ishga tushdi!\n"
-            f"🛍 Sotuv bot: @{sales_username}\n"
-            f"🌐 Virtual Ofis: {ofis_url}\n"
-            f"🧠 Ochiq o‘rganish: <code>.mp4</code> video yoki <code>t.me / instagram.com / pinduoduo</code> link tashlang!\n"
-            f"Menyu: /start · /help · /ofis · /pdd",
+            f"🟢 <b>{s.shop_name} — 24/7 AI ENTERPRISE OFFICE (v3.5)</b> ishga tushdi!\n"
+            f"🛡 Sifat Darvozasi (QC Gatekeeper) + Pinduoduo Musbat Whitelist: <b>FAOL</b>\n"
+            f"🧠 OmniRoute 24/7 Text + Vision AI: <b>ONLINE</b>\n"
+            f"🛍 Sotuv bot: @{sales_username} | 👤 Stilist: @{s.manager_username.lstrip('@')}\n"
+            f"🌐 Virtual Ishxona (v3.5): {ofis_url}\n"
+            f"Menyu: /start · /ai_look · /ofis · /pdd",
         )
     except Exception as e:
         logging.warning("Boshlanish xabarini adminlarga yuborishda vaqtinchalik xato: %s", e)

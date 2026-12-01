@@ -119,37 +119,46 @@ def build_admin_router(s: Settings) -> Router:
     staff.message.filter(F.from_user.id.in_(staff_ids))
     root.include_routers(admin, staff)
 
-    # ---------------- minimalist boshqaruv markazi ----------------
+    # ---------------- V3.5 Enterprise Boshqaruv Markazi ----------------
     async def _build_home_hub(db: Database) -> tuple[str, InlineKeyboardMarkup]:
         orders = await db.active_orders(limit=50)
-        looks = await db.list_looks(only_active=True)
+        all_looks = await db.list_looks(only_active=False)
+        active_looks = [lk for lk in all_looks if lk.get("active")]
+        pending_looks = [lk for lk in all_looks if not lk.get("active")]
         sources = await db.list_tracked_sources(limit=50)
         pbs = await db.get_all_playbooks()
         rates, params = await get_rates(db, s), await get_params(db, s)
         allow_tg = (await db.get_setting("allow_tg_without_ig")) == "1"
+        req_appr = (await db.get_setting("require_admin_approval")) == "1"
         ig_paused = (await db.get_setting("ig_pause_alerted")) == "1"
 
         if allow_tg:
-            tg_badge = "🟢 TG Erkin Yoqilgan"
+            tg_badge = "🟢 TG + QC Avto Faol"
             tg_btn = "⏸ TG Avto: Yoqiq"
         elif ig_paused:
-            tg_badge = "⏸ Pauzada (IG checkpoint — token tejalmoqda)"
+            tg_badge = "⏸ Pauzada (IG tekshiruvda)"
             tg_btn = "🟢 TG Avto: Pauzada"
         else:
             tg_badge = "🟢 IG + TG Avto Tayyor"
             tg_btn = "⏸ TG Avto: Auto"
 
+        appr_badge = "🛡 Admin Tasdig‘i Bilan" if req_appr else "⚡ Avto-Nashr (V3.5 QC Darvoza)"
+        appr_btn = "🛡 Tasdiqlash: YOQIQ" if req_appr else "⚡ Rejim: Avto-QC"
+
         text = (
-            f"👑 <b>{escape(s.shop_name)} · Boshqaruv Markazi</b>\n\n"
-            f"📦 Buyurtma: <b>{len(orders)}</b> · 👔 Look: <b>{len(looks)}</b>\n"
+            f"👑 <b>{escape(s.shop_name)} · V3.5 Enterprise Markazi</b>\n\n"
+            f"📦 Buyurtma: <b>{len(orders)}</b> · 👔 Faol Look: <b>{len(active_looks)}</b>"
+            + (f" <i>(Navbatda: {len(pending_looks)})</i>" if pending_looks else "") + "\n"
+            f"🤖 Agentlar: <b>9 Bo‘lim + 15 ECC Ekspert (V3.5 Online)</b>\n"
+            f"🛡 Sifat Rejimi: <b>{appr_badge}</b>\n"
+            f"📡 Kanal Holati: {tg_badge}\n"
             f"🧠 Bilim: <b>{len(sources)}</b> manba · <b>{len(pbs)}</b> playbook\n"
-            f"📡 Avto-nashr: {tg_badge}\n"
             f"💱 1¥ = <b>{rates.cny_uzs:.0f}</b> so'm · Foyda: <b>{params.profit_percent:g}%</b>\n\n"
-            "💡 <i>Istalgan <b>t.me / instagram.com</b> link yoki <b>.mp4 video</b> tashlasangiz — "
-            "tizim o‘zi o‘rganib rivojlanadi.</i>"
+            "💡 <i>Istalgan <b>t.me / instagram.com / pinduoduo</b> link yoki <b>.mp4 video</b> tashlang — V3.5 tizim o‘zi o‘rganadi.</i>"
         )
         kb = ikb([
-            [("⚡ AI Look", "adm:ai_look"), ("🏢 AI Ofis", "adm:office")],
+            [("⚡ V3.5 AI Look", "adm:ai_look"), ("🏢 Virtual Ishxona (9+15)", "adm:office")],
+            [(appr_btn, "adm:appr_toggle"), ("🧹 Brak Looklarni Tozalash", "adm:purge_bad")],
             [("🧠 Manbalar", "adm:sources"), ("➕ Link O‘rgatish", "adm:add_src")],
             [("📦 Buyurtmalar", "adm:orders"), ("👔 Katalog", "adm:looks")],
             [("💰 Moliya & Kurs", "adm:finance"), (tg_btn, "adm:tg_toggle")],
@@ -205,17 +214,153 @@ def build_admin_router(s: Settings) -> Router:
         await cb.answer()
         agents = await db.list_agents()
         ofis_url = s.public_base_url if (s.public_base_url and "localhost" not in s.public_base_url) else f"http://localhost:{s.office_port}"
-        lines = [f"🏢 <b>{escape(s.shop_name)} · 7 ta AI Agent</b>\n"]
+        lines = [f"🏢 <b>{escape(s.shop_name)} · V3.5 Virtual Ishxona (9 Bo‘lim + 15 ECC Ekspert)</b>\n"]
         for a in agents:
             icon = "🟢" if a["status"] == "idle" else ("⚡" if a["status"] == "working" else "🔴")
-            lines.append(f"{icon} <b>{escape(a['name'])}</b> ({a['tasks_done']} ta)\n   └ <i>{escape(a['current_task'][:90])}</i>")
-        lines.append(f"\n🌐 <b>24/7 Web-Ofis:</b>\n<a href='{ofis_url}'>{ofis_url}</a>")
+            lines.append(f"{icon} <b>{escape(a['name'])}</b> ({a['tasks_done']} ta · XP {a.get('xp', 1200)})\n   └ <i>{escape(a['current_task'][:95])}</i>")
+        lines.append(f"\n🌐 <b>24/7 V3.5 Web-Ishxona:</b>\n<a href='{ofis_url}'>{ofis_url}</a>")
         btn_rows: list[list[InlineKeyboardButton]] = []
         if ofis_url.startswith("http"):
-            btn_rows.append([InlineKeyboardButton(text="🌐 Ofisni Ochish (Web)", url=ofis_url)])
-        btn_rows.append([InlineKeyboardButton(text="⚡ AI Look", callback_data="adm:ai_look"), InlineKeyboardButton(text="🔄 Yangilash", callback_data="adm:office")])
+            btn_rows.append([InlineKeyboardButton(text="🌐 V3.5 Virtual Ishxonani Ochish", url=ofis_url)])
+        btn_rows.append([InlineKeyboardButton(text="⚡ V3.5 AI Look", callback_data="adm:ai_look"), InlineKeyboardButton(text="🔄 Yangilash", callback_data="adm:office")])
         btn_rows.append([InlineKeyboardButton(text="◀️ Bosh menyu", callback_data="adm:home")])
         await _edit_or_send(cb, "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=btn_rows))
+
+    @admin.callback_query(F.data == "adm:appr_toggle")
+    async def cb_appr_toggle(cb: CallbackQuery, db: Database):
+        cur = await db.get_setting("require_admin_approval")
+        new_val = "0" if cur == "1" else "1"
+        await db.set_setting("require_admin_approval", new_val)
+        await cb.answer(
+            "🛡 Tasdiqlash rejimi yoqildi (oldin sizga keladi)" if new_val == "1" else "⚡ Avto-QC nashr yoqildi",
+            show_alert=False,
+        )
+        txt, kb = await _build_home_hub(db)
+        await _edit_or_send(cb, txt, kb)
+
+    @admin.callback_query(F.data.startswith("adm:pub_look:"))
+    async def cb_pub_look(cb: CallbackQuery, db: Database, sales_bot: Bot, admin_bot: Bot, sales_username: str):
+        look_id = int(cb.data.split(":")[-1])
+        await cb.answer("🚀 Kanal va Instagramga chiqarilmoqda...")
+        office = AgentOffice(db=db, settings=s, sales_bot=sales_bot, admin_bot=admin_bot, sales_username=sales_username)
+        res = await office.publish_existing_look(look_id)
+        if not res.get("ok"):
+            await cb.message.answer(f"❌ Xato: {escape(str(res.get('error')))}")
+            return
+        await cb.message.answer(
+            f"✅ <b>Look #{look_id} muvaffaqiyatli nashr qilindi!</b>\n"
+            f"📢 TG: <a href='{res.get('tg_link')}'>{res.get('tg_link')}</a>\n"
+            + (f"📸 IG: <a href='{res.get('ig_link')}'>{res.get('ig_link')}</a>" if res.get("ig_media_id") else "📸 IG: Sessiya yangilanishi kutilmoqda"),
+        )
+
+    @admin.callback_query(F.data.startswith("adm:del_look:"))
+    async def cb_del_look(cb: CallbackQuery, db: Database, sales_bot: Bot):
+        look_id = int(cb.data.split(":")[-1])
+        lk = await db.get_look(look_id)
+        if lk and lk.get("channel_msg_id") and s.channel_id:
+            try:
+                await sales_bot.delete_message(chat_id=s.channel_id, message_id=int(lk["channel_msg_id"]))
+            except Exception:
+                pass
+        await db.delete_look(look_id)
+        await cb.answer(f"🗑 Look #{look_id} o'chirildi")
+        try:
+            await cb.message.delete()
+        except Exception:
+            pass
+
+    @admin.message(Command("ig_ula"))
+    async def cmd_ig_connect(message: Message):
+        ig_user = os.getenv("IG_USERNAME", "xans_styles").strip()
+        ig_pwd = os.getenv("IG_PASSWORD", "").strip().strip("'\"")
+        if not ig_pwd:
+            await message.answer("❌ .env da IG_PASSWORD kiritilmagan.")
+            return
+        wait_msg = await message.answer(
+            f"🔐 <b>Instagram (@{escape(ig_user)}) ulanmoqda...</b>\n\n"
+            "📱 Hozir telefoningizga (<b>Xiaomi Redmi 10</b> — Instagram ilovasiga) <b>«Approve login / Tasdiqlash»</b> xabari boradi.\n"
+            "⏳ Iltimos, <b>2 daqiqa ichida</b> telefoningizdan <b>Approve (Tasdiqlash)</b> tugmasini bosing!"
+        )
+        try:
+            from playwright.async_api import async_playwright
+            async with async_playwright() as p:
+                b = await p.chromium.launch(headless=True)
+                try:
+                    ctx = await b.new_context(
+                        viewport={"width": 1280, "height": 900},
+                        user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                    )
+                    page = await ctx.new_page()
+                    await page.goto("https://www.instagram.com/accounts/login/", timeout=25000, wait_until="domcontentloaded")
+                    await page.wait_for_timeout(3000)
+                    u_loc = page.locator('input[name="username"], input[name="email"], input[type="text"]').first
+                    p_loc = page.locator('input[name="password"], input[name="pass"], input[type="password"]').first
+                    if await u_loc.count() > 0 and await p_loc.count() > 0:
+                        await u_loc.fill(ig_user)
+                        await p_loc.fill(ig_pwd)
+                        btn = page.locator('button[type="submit"], div[role="button"]:has-text("Log in"), div[role="button"]:has-text("Войти")').first
+                        if await btn.count() > 0:
+                            await btn.click()
+                        else:
+                            await p_loc.press("Enter")
+                    for _ in range(40):
+                        await page.wait_for_timeout(3000)
+                        cookies = await ctx.cookies("https://www.instagram.com")
+                        if any(c.get("name") == "sessionid" and str(c.get("value") or "").strip() for c in cookies):
+                            os.makedirs("data", exist_ok=True)
+                            await ctx.storage_state(path="data/ig_browser_session.json")
+                            await wait_msg.edit_text(
+                                f"✅ <b>Instagram (@{escape(ig_user)}) muvaffaqiyatli tasdiqlandi va saqlandi!</b>\n"
+                                "Endi barcha yangi 1080p Reels videolar avtomatik yuklanadi."
+                            )
+                            return
+                    await wait_msg.edit_text("⏳ Vaqt tugadi (2 daqiqa ichida telefon orqali tasdiqlanmadi). Qayta urinish: /ig_ula")
+                finally:
+                    await b.close()
+        except Exception as exc_ig:
+            await wait_msg.edit_text(f"❌ Instagram ulanish xatosi: {escape(str(exc_ig))}")
+
+    @admin.callback_query(F.data == "adm:purge_bad")
+    async def cb_purge_bad(cb: CallbackQuery, db: Database, sales_bot: Bot):
+        from .pinduoduo import PinduoduoConnector
+
+        await cb.answer("🧹 Brak looklar tekshirilmoqda...")
+        all_looks = await db.list_looks(only_active=False)
+        purged_ids: list[int] = []
+        tg_deleted = 0
+        for lk in all_looks:
+            bad = False
+            try:
+                its = json.loads(lk.get("items_json") or "[]")
+            except Exception:
+                its = []
+            for it in its:
+                t_cn = str(it.get("title_cn") or "").strip()
+                cat = str(it.get("category") or "").strip().lower()
+                has_cjk = any("\u4e00" <= ch <= "\u9fff" for ch in t_cn)
+                if has_cjk and not PinduoduoConnector.is_valid_menswear_title(t_cn, cat, True):
+                    bad = True
+                    break
+            if bad:
+                if lk.get("channel_msg_id") and s.channel_id:
+                    for offset in range(0, -6, -1):
+                        try:
+                            await sales_bot.delete_message(chat_id=s.channel_id, message_id=int(lk["channel_msg_id"]) + offset)
+                            if offset == 0:
+                                tg_deleted += 1
+                        except Exception:
+                            pass
+                await db.delete_look(int(lk["id"]))
+                purged_ids.append(int(lk["id"]))
+        msg = (
+            f"🧹 <b>V3.5 Katalog & Kanal Tozalash Yakunlandi!</b>\n"
+            f"• O‘chirilgan yaroqsiz Looklar: <b>{len(purged_ids)} ta</b> {purged_ids[:15]}\n"
+            f"• Telegram kanaldan o‘chirilgan postlar: <b>{tg_deleted} ta</b>"
+            if purged_ids
+            else "✅ <b>Katalog 100% toza!</b> Birorta ham yaroqsiz tovar topilmadi."
+        )
+        txt, kb = await _build_home_hub(db)
+        await _edit_or_send(cb, msg + "\n\n" + txt, kb)
 
     @admin.callback_query(F.data == "adm:sources")
     async def cb_sources(cb: CallbackQuery, db: Database):

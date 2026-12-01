@@ -172,15 +172,15 @@ ACTIVE_STATUSES = (
 )
 
 DEFAULT_AGENTS = [
-    ("director", "Boshqaruvchi AI (v3.0)", "10-Yillik E-Commerce CEO: Bozor, 0-Xarajat 50/50 Modeli & Buyruq Markazi", ""),
-    ("insta_analyst", "Instagram Razvedka & Trend Analitik (v3.0)", "Butun Instagram Moda Tahlilchisi: Trend Kiyim/Aksessuarlarni Bo'laklab Tahlil Qiladi + Studiya Turish & Video Yo'nalishini Yaxshilaydi", "director"),
-    ("skaut", "Pinduoduo Tahlilchi & Skaut Agent (v3.0)", "10-Yillik Pinduoduo Xaridori: Trenddagi Har Qanday Mahsulotni Sifatli/Arzon Topadi, Bazaga Saqlaydi va Photoshop Studiyaga Prompt Yozadi", "director"),
-    ("photo_studio", "Photoshop Studio AI (Nano Banana)", "10-Yillik AI Fotostudiya: Pinduoduo Rasmini O'zgartirmasdan Faqat Mahsulotning O'zini Tabiiy Studiya Ko'rinishida Chiqaradi", "smm_manager"),
-    ("smm_manager", "SMM Boshlig'i Agent (v3.0)", "10-Yillik Kontent & Voronka Direktori: Instagram Reels + '+' Komment Triggeri & Telegram Kanal (5–12 kun, 12k/100gr)", "director"),
-    ("video_employee", "AI Kreativ Rejissyor & Video Montajchi (v3.0)", "10-Yillik Luxury Reels Montajchi: Photoshop Studiya Rasmlari + Trend Musiqa (TTS siz) bilan 1080p Reels", "smm_manager"),
-    ("sales_stylist", "Sotuvchi & Stilist AI (v3.0)", "10-Yillik Stilist-Konsultant (@Bekshop_style + Bot): Do'kon Jadvali Bo'yicha Alohida Razmer & Color-Grading Maslahati", "director"),
-    ("accountant", "AI Hisobchi Agent (v3.0)", "10-Yillik Moliyaviy Auditor: HUMO *4135 (POLVONOV BEKMUROD) Chek OCR Anti-Fake & Avto-Tasdiq", "director"),
-    ("cargo_logistics", "Vykup & Kargo Agent (v3.0)", "10-Yillik Xitoy-Toshkent Logisti: MK Express / DTD Avia (5–12 kun, 12 000 so'm / 100 gr)", "director"),
+    ("director", "Boshqaruvchi AI (v3.5)", "V3.5 E-Commerce CEO & Sifat Darvozasi (QC Gatekeeper): Bozor, 50/50 Modeli & Barcha Agentlar Auditi", ""),
+    ("insta_analyst", "Instagram Razvedka & Trend Analitik (v3.5)", "V3.5 Jonli Bozor Tahlilchisi (@stylesh_shop / @_tima_shop): Real Narxlar, Hooklar, Zvuk va Studiya Yo'nalishi", "director"),
+    ("skaut", "Pinduoduo Tahlilchi & Skaut Agent (v3.5)", "V3.5 Pinduoduo Xaridori: Musbat Whitelist + Foto-Tozalik Reytingi Bilan 100% Toza Erkaklar Kapsulasi", "director"),
+    ("photo_studio", "Photoshop Studio AI (v3.5)", "V3.5 AI Fotostudiya: Haqiqiy Pinduoduo Kiyimini Stikersiz va Halosiz Toza Studiya Ko'rinishida Chiqaradi", "smm_manager"),
+    ("smm_manager", "SMM Boshlig'i Agent (v3.5)", "V3.5 Kontent & Voronka Direktori: Telegram Karusel+Reels, Instagram Reels & Tasdiqlash Navbati", "director"),
+    ("video_employee", "AI Kreativ Rejissyor & Video Montajchi (v3.5)", "V3.5 Luxury Reels Studiyasi (Remotion + FFmpeg 1080p): Beat-Drop, Flat-Lay Obzor & Buyum Pasporti", "smm_manager"),
+    ("sales_stylist", "Sotuvchi & Stilist AI (v3.5)", "V3.5 Stilist-Konsultant (@Bekshop_style + Bot): Ust/Bel(29-36)/Oyoq(39-45) Aniq Razmer & 24/7 OmniRoute AI", "director"),
+    ("accountant", "AI Hisobchi Agent (v3.5)", "V3.5 Moliyaviy Auditor: 50% Tannarx Qulfi, HUMO *4135 Vision Chek OCR & Anti-Duplicate Nazorat", "director"),
+    ("cargo_logistics", "Vykup & Kargo Agent (v3.5)", "V3.5 Xitoy-Toshkent Logisti: DTD / MK Express Avia (5–12 kun, 12 000 so'm / 100 gr, $200 Bojxona Nazorati)", "director"),
 ]
 
 INITIAL_AGENT_LEARNINGS: dict[str, list[str]] = {
@@ -277,11 +277,11 @@ class Database:
             await self.conn.execute(
                 "INSERT INTO agent_states(agent_id, name, role, boss_id, status, current_task, tasks_done, "
                 "version, experience_years, xp, level, mastery_title, learnings_json, updated_at) "
-                "VALUES(?, ?, ?, ?, 'idle', 'Tayyor (24/7 Online • v3.0 Pro)', 0, 'v3.0', 10, 1000, 10, '10-Yillik Pro Ekspert (v3.0)', ?, ?) "
+                "VALUES(?, ?, ?, ?, 'idle', 'Tayyor (24/7 Online • v3.5 Enterprise)', 0, 'v3.5', 12, 1200, 12, 'V3.5 Enterprise Ekspert', ?, ?) "
                 "ON CONFLICT(agent_id) DO UPDATE SET name=excluded.name, role=excluded.role, boss_id=excluded.boss_id, "
-                "version='v3.0', experience_years=MAX(COALESCE(agent_states.experience_years, 10), 10), "
-                "xp=MAX(COALESCE(agent_states.xp, 1000), 1000), level=MAX(COALESCE(agent_states.level, 10), 10), "
-                "mastery_title=COALESCE(NULLIF(agent_states.mastery_title, ''), '10-Yillik Pro Ekspert (v3.0)'), "
+                "status='idle', version='v3.5', experience_years=MAX(COALESCE(agent_states.experience_years, 12), 12), "
+                "xp=MAX(COALESCE(agent_states.xp, 1200), 1200), level=MAX(COALESCE(agent_states.level, 12), 12), "
+                "mastery_title='V3.5 Enterprise Ekspert', "
                 "learnings_json=CASE WHEN agent_states.learnings_json IS NULL OR agent_states.learnings_json IN ('', '[]') "
                 "THEN excluded.learnings_json ELSE agent_states.learnings_json END",
                 (aid, name, role, boss, seed_learnings, now),

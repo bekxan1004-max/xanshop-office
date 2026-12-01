@@ -444,25 +444,40 @@ async def publish_reels_via_web_browser(
                         except Exception:
                             pass
 
-                # Agar parol yoki login formasi chiqsa - avto-login
+                # Agar parol yoki login formasi chiqsa: FAQAT lokal (rezidensial IP) da avto-login qilamiz!
+                # Bulutli serverdan (Azure/AWS IP) parol yuborilsa Meta bloklab qo'yadi va "Phoenix AZ" xabari boradi!
+                is_cloud_runner = bool(os.getenv("GITHUB_ACTIONS") or os.getenv("CI"))
                 ig_user = os.getenv("IG_USERNAME", "xans_styles").strip()
                 ig_pwd = os.getenv("IG_PASSWORD", "").strip()
-                pwd_input = page.locator('input[type="password"]').first
-                user_input = page.locator('input[name="username"]').first
+                pwd_input = page.locator('input[type="password"], input[name="pass"]').first
+                user_input = page.locator('input[name="username"], input[name="email"], input[type="text"]').first
 
-                if await pwd_input.count() > 0 and ig_pwd:
+                if await pwd_input.count() > 0:
+                    if is_cloud_runner or not ig_pwd:
+                        log.warning("Instagram veb-sessiyasi muddati tugagan (bulutli IP dan parol kiritilmaydi): %s", page.url)
+                        return None
                     try:
                         if await user_input.count() > 0 and ig_user:
+                            await user_input.click(timeout=3000)
                             await user_input.fill(ig_user)
-                        log.info("Instagram brauzerida paroli kiritilmoqda...")
+                        log.info("Lokal rezidensial IP orqali Instagram brauzerida kirilmoqda...")
+                        await pwd_input.click(timeout=3000)
                         await pwd_input.fill(ig_pwd)
-                        await pwd_input.press("Enter")
-                        await page.wait_for_timeout(5000)
-                        await ctx.storage_state(path=session_path)
+                        login_btn = page.locator('button[type="submit"], div[role="button"]:has-text("Log in"), div[role="button"]:has-text("Войти")').first
+                        if await login_btn.count() > 0:
+                            await login_btn.click(timeout=4000)
+                        else:
+                            await pwd_input.press("Enter")
+                        await page.wait_for_timeout(6000)
+                        cookies_now = await ctx.cookies("https://www.instagram.com")
+                        if any(c.get("name") == "sessionid" and str(c.get("value") or "").strip() for c in cookies_now):
+                            await ctx.storage_state(path=session_path)
                     except Exception as e_pwd:
                         log.warning("Instagram avto-login xatosi: %s", e_pwd)
 
-                if "/accounts/login" in page.url or "challenge" in page.url:
+                cookies_check = await ctx.cookies("https://www.instagram.com")
+                has_live_sid = any(c.get("name") == "sessionid" and str(c.get("value") or "").strip() for c in cookies_check)
+                if "/accounts/login" in page.url or "challenge" in page.url or await page.locator('input[type="password"], input[name="pass"]').count() > 0 or not has_live_sid:
                     log.warning("Instagram brauzer sessiyasi eskirgan yoki tekshiruv so'radi: %s", page.url)
                     return None
 

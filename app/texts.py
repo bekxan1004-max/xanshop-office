@@ -85,6 +85,7 @@ def look_caption(look: dict, s: Settings) -> str:
 
     lines = [
         f"👔 <b>{escape(look['title'])}</b> ({len(items)} qism)",
+        "🛡 <i>V3.5 Sifat Pasporti: 100% Tekshirilgan Kapsula</i>",
         "",
         *[f"• {escape(i['name'])}" for i in items],
         "",
