@@ -1,9 +1,10 @@
-name: XAN SHOP 24/7 Autonomous AI Office
+name: XAN SHOP 24/7 Autonomous AI Office (PAUSED)
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '0 */4 * * *'
+  # PAUSED BY OWNER: schedule disabled until manual reactivation
+  # schedule:
+  #   - cron: '0 */4 * * *'
 
 permissions:
   contents: write
@@ -15,6 +16,7 @@ concurrency:
 
 jobs:
   run-office:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 330
     steps:
@@ -113,8 +115,8 @@ jobs:
           git pull --rebase -X ours origin main || true
           git push origin main || true
 
-      - name: Auto-Chain Next 24/7 Session
-        if: always() && env.RUN_ELAPSED != ''
+      - name: Auto-Chain Next 24/7 Session (PAUSED)
+        if: false
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
         run: |
